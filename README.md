@@ -1,6 +1,6 @@
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/logo-dark.png">
+    <source media="(prefers-color-scheme: dark)" srcset="docs/logo-dark.png?v=2">
     <img src="docs/logo.png" width="96" height="96" alt="Relay logo">
   </picture>
 </p>
