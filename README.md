@@ -1,50 +1,78 @@
-<div align="center">
-  <img src="app/src/main/res/drawable-nodpi/logo.jpg" width="112" alt="Relay logo" />
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/logo-dark.png">
+    <img src="docs/logo.png" width="96" height="96" alt="Relay logo">
+  </picture>
+</p>
 
-  <h1>Relay</h1>
+<h1 align="center">Relay</h1>
 
-  **Zero-cost call screening, auto-reply and smart reply triage for Android.**
+<p align="center">
+  <strong>Private, zero-cost call screening, auto-reply and smart reply triage for Android.</strong><br>
+  Relay quietly screens unwanted calls while you are at a saved place or riding, replies on your behalf,
+  and only interrupts you when a reply actually matters.
+</p>
 
-  <a href="https://github.com/SushantAthavale/Relay/releases/latest"><strong>Download the latest APK</strong></a>
+<p align="center">
+  <a href="https://github.com/SushantAthavale/Relay/releases/latest"><img src="https://img.shields.io/github/v/release/SushantAthavale/Relay?style=flat-square&color=16a34a" alt="Latest release"></a>
+  <img src="https://img.shields.io/badge/Android-10%2B-3DDC84?style=flat-square&logo=android&logoColor=white" alt="Android 10+">
+  <img src="https://img.shields.io/badge/Kotlin-2.0-7F52FF?style=flat-square&logo=kotlin&logoColor=white" alt="Kotlin 2.0">
+  <img src="https://img.shields.io/badge/UI-Material%203-1B1B1B?style=flat-square&logo=materialdesign&logoColor=white" alt="Material 3">
+  <img src="https://img.shields.io/badge/Maps-OpenStreetMap-7EBC6F?style=flat-square&logo=openstreetmap&logoColor=white" alt="OpenStreetMap">
+  <img src="https://img.shields.io/badge/Cost-Free-F38020?style=flat-square" alt="Free">
+</p>
 
-  <p>
-    <img src="https://img.shields.io/badge/Platform-Android%2010%2B%20(API%2029)-3DDC84?style=flat-square&logo=android&logoColor=white" alt="Android 10+">
-    <img src="https://img.shields.io/badge/Language-Kotlin%202.0-7F52FF?style=flat-square&logo=kotlin&logoColor=white" alt="Kotlin">
-    <img src="https://img.shields.io/badge/UI-Material%203-1B1B1B?style=flat-square&logo=materialdesign&logoColor=white" alt="Material 3">
-    <img src="https://img.shields.io/badge/Maps-OpenStreetMap-7EBC6F?style=flat-square&logo=openstreetmap&logoColor=white" alt="OpenStreetMap">
-    <img src="https://img.shields.io/badge/AI-On--device%20%2B%20optional%20Workers%20AI-F38020?style=flat-square&logo=cloudflare&logoColor=white" alt="AI">
-    <img src="https://img.shields.io/badge/Cost-%240%20architecture-16A34A?style=flat-square" alt="Zero cost">
-  </p>
-</div>
+<p align="center">
+  <a href="https://github.com/SushantAthavale/Relay/releases/latest"><strong>Download APK</strong></a>
+  &nbsp;·&nbsp;
+  <a href="#features">Features</a>
+  &nbsp;·&nbsp;
+  <a href="#how-it-works">How it works</a>
+  &nbsp;·&nbsp;
+  <a href="#getting-started">Getting started</a>
+  &nbsp;·&nbsp;
+  <a href="#optional-ai-backend">AI backend</a>
+</p>
 
 ---
 
-## What is Relay?
+## Overview
 
-Relay is a private, zero-cost Android assistant that **screens calls when you are at a saved place or riding** — without requiring you to pick up. Unknown callers are politely rejected, they receive your auto-reply by SMS, and Relay reads their reply, decides whether it is **important**, and only then interrupts you.
+Relay is an Android call-screening assistant built for people who do not want to be disturbed at the office, at home, in class — or on a bike ride — while still staying reachable for things that genuinely need an answer.
 
-Everything is local by default: places, reply templates, classification rules, learned examples and call logs never leave the device. An optional free Cloudflare Workers backend upgrades reply triage and the daily summary with a small LLM — no API keys, no billing, no account.
-
-> Sideloaded app · works without any backend · HTTPS-only · R8-minified release build
+When a non-allowlisted call arrives, Relay rejects it silently and sends your auto-reply by SMS. When the caller texts back, Relay reads the message, classifies it as **important**, **routine**, or **spam**, and notifies you only for the important ones. Everything runs locally and free of cost: places, templates, learned examples and logs are stored on the device, and the optional AI backend runs on Cloudflare Workers' free tier with no API keys or billing.
 
 ---
 
-## Feature highlights
+## Features
 
-| Area | What Relay does |
-| --- | --- |
-| **Place-aware screening** | Save Home, Office, College or custom places. When you're inside an enabled place, non-allowlisted calls are screened automatically. Place radius is configurable from **50 m to 1000 m**. |
-| **Editable zones on the map** | An OpenStreetMap picker (osmdroid, no API key) draws every saved zone. Tap a zone to edit it, drag the ring handle or use the slider for a **live radius preview with auto-fit zoom**, then save. |
-| **Per-place reply modes** | Each place chooses how screening behaves: *Replies only*, *Auto-reply* or *Both*. See the matrix below. |
-| **Smart reply triage** | Caller replies are labelled **important**, **routine** or **spam**. Routine and spam are logged silently; only important replies notify you. |
-| **Learns from you** | On-device classifier uses cue phrases plus your corrections. Notification actions (**Important / Not important / Spam**) and the Agent tab feed labeled examples back into the model. |
-| **Ride detection** | Activity Recognition combined with an on-device logistic regression model detects cycling. Riding always screens and uses its own auto-reply template. Correct it with **I'm riding / Not riding**. |
-| **Daily digest** | A 6 PM summary of screened calls and important replies — LLM-generated when the backend is reachable, with a reliable offline fallback. |
-| **Always receive** | Star contacts from your phone book; they always ring through untouched. |
-| **Dual SIM aware** | Choose which SIM sends replies. If a send fails, Relay retries on the other active SIM and logs the radio result. |
-| **Emoji-safe SMS** | Auto-replies handle emoji and long text correctly using multipart SMS with delivery tracking. |
-| **Auto place learning** | Optional 30-minute location sampler clusters your time-of-day patterns into Home / Office / College. Auto-detected places keep refining; places you edit are never overwritten. |
-| **Private by design** | Encrypted preferences, no cleartext traffic, backups disabled, no analytics, no telemetry. |
+- **Place-based screening** — Save Home, Office, College or custom places with a radius between 50 m and 1000 m. Calls from non-allowlisted numbers are rejected while you are inside an enabled place.
+- **Editable zones on the map** — Saved zones are drawn on an OpenStreetMap picker. Tap any zone to edit it, then resize it with the slider or by dragging the ring handle. The circle updates live and the map zooms to fit.
+- **Per-place reply modes** — Choose *Replies only*, *Auto-reply* or *Both* independently for every place.
+- **Smart reply triage** — Caller replies are labelled `important`, `routine` or `spam`. Only important replies notify you; the rest stay quietly in the Messages tab with their label.
+- **Learns from you** — An on-device classifier combines cue phrases with examples you teach it through the notification actions (**Important / Not important / Spam**) and the Agent tab.
+- **Ride detection** — Activity Recognition and an on-device logistic regression model detect cycling. Ride mode screens calls with its own auto-reply template and can be corrected with **I'm riding / Not riding**.
+- **Daily digest** — A 6 PM summary of the day's screened calls and important replies, written by the AI backend when available and with a reliable offline fallback.
+- **Always receive** — Pick contacts from your phone book whose calls always ring through.
+- **Dual-SIM aware** — Choose the SIM used for replies. Failed sends are retried on the other active SIM and the radio result is logged.
+- **Emoji-safe SMS** — Auto-replies use multipart SMS with delivery tracking so emoji and long messages are sent correctly.
+- **Auto place learning** — An optional 30-minute location sampler learns Home, Office and College from time-of-day clusters. Places you edit manually are never overwritten.
+- **Private by default** — Encrypted preferences, no telemetry, no cleartext traffic, backups disabled.
+
+---
+
+## Screenshots
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/screenshots/zone-editor-530m.jpg" alt="Editing a 530 m zone on the map"></td>
+    <td width="50%"><img src="docs/screenshots/zone-editor-64m.jpg" alt="Resizing a zone with the slider and drag handle"></td>
+  </tr>
+  <tr>
+    <td align="center"><sub>Live zone editing — a 530 m zone with auto-fit zoom</sub></td>
+    <td align="center"><sub>Resizing a zone with the slider and drag handle</sub></td>
+  </tr>
+</table>
 
 ---
 
@@ -54,117 +82,57 @@ Everything is local by default: places, reply templates, classification rules, l
 Incoming call
    │
    ├─ CallScreeningService (CallScreener)
-   │     ├─ allowed contact? ──────────────────────► ring normally
-   │     ├─ inside a saved place / riding / manual? ─► reject call silently
-   │     │       └─ choose reply mode → send auto-reply SMS (SmsWork / Sims)
-   │     └─ otherwise ──────────────────────────────► ring normally
+   │     ├─ allowlisted contact ────────────────► ring normally
+   │     ├─ inside a saved place / riding / manual ─► reject silently
+   │     │        └─ pick reply mode ───────────► send auto-reply SMS
+   │     └─ otherwise ──────────────────────────► ring normally
    │
-Caller texts back
+Caller replies by SMS
    │
    ├─ SmsReceiver ─► SmsWork
    │     ├─ ClaudeClient (optional Workers AI)  ─┐
    │     └─ ReplyClassifier (on-device fallback) ─┴─► important | routine | spam
    │
-   ├─ important + place mode allows alerts ─► notification (+ haptic pattern)
-   │                                          with Important / Not important / Spam actions
-   └─ routine / spam ─────────────────────────► stored in Messages, never notifies
+   ├─ important and alerts enabled ─► notification + haptic
+   │                                   actions: Important / Not important / Spam
+   └─ routine or spam ──────────────► stored in Messages, no notification
    │
-6 PM daily
+6 PM
    │
-   └─ SummaryWorker (WorkManager) ─► LLM summary or local digest ─► Relay → Today's summary
+   └─ SummaryWorker (WorkManager) ─► AI summary or local digest ─► Home tab
 ```
 
 ---
 
 ## Reply modes
 
-Choose one mode per saved place. When screening is triggered without a place context (riding or manual mode), Relay uses **Both**.
+Each place selects how screening behaves. When screening is triggered without a place context (riding or manual mode), Relay uses **Both**.
 
-| Mode | Call rejected | Auto-reply SMS | Reply saved & classified | Notifies on important reply |
+| Mode | Call rejected | Auto-reply SMS | Reply classified | Notifies on important reply |
 | --- | :---: | :---: | :---: | :---: |
 | **Replies only** | Yes | No | Yes | Yes |
-| **Auto-reply** | Yes | Yes | Yes | No (everything stays in the app) |
-| **Both** *(default)* | Yes | Yes | Yes | Yes |
+| **Auto-reply** | Yes | Yes | Yes | No |
+| **Both** (default) | Yes | Yes | Yes | Yes |
 
-Routine and spam replies never notify in any mode. They always appear in the **Messages** tab with their label.
-
----
-
-## Screenshots
-
-<p align="center">
-  <img src="docs/screenshots/zone-editor-530m.jpg" width="300" alt="Editing a 530 m zone on the map">
-  &nbsp;&nbsp;
-  <img src="docs/screenshots/zone-editor-64m.jpg" width="300" alt="Live preview while resizing a zone">
-</p>
-
-<p align="center">
-  <em>Left: a 530 m zone with live preview and auto-fit zoom. Right: resizing a zone with the slider and drag handle — saved zones are drawn as their own pins and zones.</em>
-</p>
+Routine and spam replies never notify in any mode. They are always recorded in the Messages tab.
 
 ---
 
 ## Tech stack
 
-| Layer | Choice |
+| Component | Details |
 | --- | --- |
-| Language | Kotlin 2.0 (JVM 17) |
-| Build | Gradle 8.9 · Android Gradle Plugin 8.7.3 |
-| SDK | compileSdk / targetSdk 34 · minSdk 29 (Android 10+) |
-| UI | Material 3, View system, custom drawing for the zone overlay |
-| Maps | osmdroid 6.1.18 with OpenStreetMap tiles (optional satellite layer) and Nominatim address search (no API key) |
-| Location | Google Play Services Location 21.3.0 (Fused Location) + Android geofencing |
-| Background | WorkManager 2.9.1 (daily summary, place sampler) |
+| Language | Kotlin 2.0, JVM 17 |
+| Build | Gradle 8.9, Android Gradle Plugin 8.7.3 |
+| SDK | compileSdk / targetSdk 34, minSdk 29 (Android 10+) |
+| UI | Material 3, View system, custom map overlay |
+| Maps | osmdroid 6.1.18, OpenStreetMap tiles, optional satellite layer, Nominatim search |
+| Location | Google Play Services Location 21.3.0, Android geofencing |
+| Background work | WorkManager 2.9.1 |
 | Storage | EncryptedSharedPreferences (Jetpack Security) |
-| On-device AI | Cue-phrase + example-based reply classifier; logistic regression for ride detection |
+| On-device AI | Cue-phrase + example-based reply classifier, logistic regression ride detection |
 | Optional cloud AI | Cloudflare Workers + Workers AI (`@cf/meta/llama-3-8b-instruct`) |
-| Release build | R8 minify + resource shrinking, APK Signature Scheme v1 + v2 + v3 (+ v4 idsig) |
-
----
-
-## Project structure
-
-```
-agent/
-├── app/
-│   ├── build.gradle.kts              # Release signing, R8, dependencies
-│   ├── proguard-rules.pro
-│   └── src/main/
-│       ├── AndroidManifest.xml
-│       ├── java/com/example/agent/
-│       │   ├── MainActivity.kt       # Tabs: Relay, Calls, Messages, Agent, Settings
-│       │   ├── MapPickerActivity.kt  # OSM zone editor (select, drag handle, slider, search)
-│       │   ├── Places.kt             # Place model, radius bounds, reply modes
-│       │   ├── Store.kt              # Encrypted local store: places, logs, examples, samples
-│       │   ├── CallScreener.kt       # CallScreeningService: reject + reply mode + logging
-│       │   ├── SmsWork.kt            # Coroutine worker: classify reply, notify if important
-│       │   ├── ReplyClassifier.kt    # On-device important / routine / spam classifier
-│       │   ├── ClaudeClient.kt       # Optional HTTPS backend client
-│       │   ├── SmsReceiver.kt        # Incoming SMS broadcast receiver
-│       │   ├── Sims.kt               # SIM selection, multipart SMS sending
-│       │   ├── SmsSentReceiver.kt    # Radio result logging + retry on the other SIM
-│       │   ├── FeedbackReceiver.kt   # Notification action buttons -> training examples
-│       │   ├── LocationTracker.kt    # Live location -> active place state, re-evaluation
-│       │   ├── PlaceGeofence.kt      # Geofence registration for saved places
-│       │   ├── PlaceSampler.kt       # Periodic location sampling + auto place inference
-│       │   ├── Riding.kt             # Activity Recognition registration
-│       │   ├── RidingReceiver.kt     # Ride detection + logistic regression model
-│       │   ├── Contacts.kt           # Phone book access: names and allowlist lookups
-│       │   ├── SummaryWorker.kt      # Daily digest, notifications, channels
-│       │   ├── Vibrate.kt            # Short-short-long important haptic
-│       │   └── BootReceiver.kt       # Re-arm geofences / riding after reboot
-│       └── res/                      # Themes, colors (light/dark), drawables, icons
-├── backend/
-│   ├── worker.js                     # Cloudflare Worker: /classify and /summary
-│   ├── wrangler.toml                 # Workers AI binding
-│   └── test.mjs                      # Zero-dependency mocked-AI test suite
-├── docs/screenshots/                 # README images
-├── gradle/                           # Wrapper (8.9)
-├── build.gradle.kts
-├── settings.gradle.kts
-├── keystore.properties.example       # Copy to keystore.properties for release signing
-└── README.md
-```
+| Release build | R8 minify + resource shrinking, APK Signature Schemes v1 + v2 + v3 (+ v4 idsig) |
 
 ---
 
@@ -172,73 +140,74 @@ agent/
 
 ### Requirements
 
-- Android phone running **Android 10 (API 29) or newer** with an active SIM
-- To build: JDK 17 and Android SDK (platform 34 + build-tools 35)
+- Android phone running Android 10 (API 29) or newer with an active SIM
+- JDK 17 and Android SDK platform 34 to build
 
-### Build
+### Build and install
 
 ```powershell
-# Debug
+# Debug build
 .\gradlew.bat :app:assembleDebug
 
-# Release (R8-minified, signed)
+# Release build (R8-minified and signed)
 .\gradlew.bat :app:assembleRelease
-```
 
-Outputs:
-- `app/build/outputs/apk/debug/app-debug.apk`
-- `app/build/outputs/apk/release/app-release.apk`
-
-Install on a connected device:
-
-```powershell
+# Install the release APK
 adb install -r app\build\outputs\apk\release\app-release.apk
 ```
 
+Outputs are written to `app/build/outputs/apk/debug/app-debug.apk` and `app/build/outputs/apk/release/app-release.apk`.
+
 ### First run
 
-1. Open **Relay** and allow the requested permissions (SMS, contacts, phone, location, notifications, activity recognition).
-2. Accept the **Call screening** role when prompted. Relay uses it to reject screened calls.
-3. **Pick a place on the map**, tune its radius (50–1000 m) and choose its reply mode.
-4. Optionally star contacts in **Calls → Always receive** so they always get through.
-5. Tap **Refresh summary** any time to build today's digest; the scheduled one arrives at 6 PM.
+1. Open Relay and grant the requested permissions (SMS, contacts, phone, location, notifications, activity recognition).
+2. Accept the **Call screening** role when prompted.
+3. Tap **Pick a place on the map**, set the radius (50–1000 m) and choose a reply mode.
+4. Optionally add contacts under **Calls → Always receive**.
+5. Use **Refresh summary** at any time to build today's digest.
 
-> If you add a place while you are already inside it, step out and back in once so the geofence records an enter event — or use **Manual** location mode to activate immediately.
+> If you add a place while you are already inside it, step out and back in once so the geofence records an enter event — or switch to Manual location mode to activate immediately.
 
 ### Release signing
 
-Release builds are signed from `keystore.properties` at the project root. Generate your own keystore:
+Release builds are signed using `keystore.properties` in the project root. Generate a keystore and configure it once:
 
 ```powershell
 keytool -genkeypair -v -keystore keystore/relay-release.jks -storetype PKCS12 `
   -alias relay -keyalg RSA -keysize 4096 -validity 10000
 ```
 
-Then copy `keystore.properties.example` to `keystore.properties`, fill in the paths and passwords, and run `:app:assembleRelease`. The release config signs with APK Signature Schemes **v1, v2, v3 and v4** and enables R8 shrinking, resource shrinking and source-file name obfuscation for stack traces. If `keystore.properties` is missing, the release build falls back to the local debug key so the project still builds out of the box.
+```properties
+# keystore.properties (git-ignored)
+storeFile=keystore/relay-release.jks
+storePassword=your-password
+keyAlias=relay
+keyPassword=your-password
+```
 
-`keystore.properties`, `keystore/`, APKs and `.idsig` files are ignored by git. Keep your keystore safe — you need the same key for every future update.
+See `keystore.properties.example` for reference. If the file is missing, the release build falls back to the local debug key so the project still compiles. Signing uses schemes **v1, v2, v3 and v4** and the APK is aligned for both 4 KB and 16 KB pages. Never commit `keystore.properties` or the keystore itself.
 
 ---
 
-## Optional AI backend (free)
+## Optional AI backend
 
-Relay works fully offline. The backend adds better reply classification and LLM-written summaries using Cloudflare Workers AI, which has a free daily allocation.
+Relay works fully offline. The optional Cloudflare Worker improves reply classification and writes the daily summary using Workers AI, which includes a free daily allocation.
 
 ```powershell
 cd backend
 npx wrangler login
 npx wrangler deploy
-npx wrangler secret put APP_TOKEN    # choose a shared secret
+npx wrangler secret put APP_TOKEN
 ```
 
-Then set `BASE_URL` and `APP_TOKEN` in `app/src/main/java/com/example/agent/ClaudeClient.kt` to match, and rebuild. The app sends:
+Set `BASE_URL` and `APP_TOKEN` in `app/src/main/java/com/example/agent/ClaudeClient.kt` to match, then rebuild. The app calls:
 
-- `POST /classify` — `{ text, examples }` → `{ label: "important" | "routine" | "spam" }`
-- `POST /summary` — `{ events }` → `{ summary }`
+- `POST /classify` with `{ text, examples }` → `{ label }`
+- `POST /summary` with `{ events }` → `{ summary }`
 
-with `Authorization: Bearer <APP_TOKEN>` over HTTPS. If the backend is unreachable, misconfigured or returns garbage, Relay silently falls back to the on-device classifier / local digest. SMS content is treated as untrusted data in the prompt; instructions inside a message are never followed.
+Requests use `Authorization: Bearer <APP_TOKEN>` over HTTPS. If the backend is unreachable, misconfigured or returns an unusable response, Relay falls back to the on-device classifier and a local digest. SMS text is treated as untrusted data in the prompts; instructions inside messages are never followed.
 
-Run the backend tests without deploying:
+Backend tests run without deploying:
 
 ```powershell
 cd backend
@@ -249,11 +218,11 @@ node test.mjs
 
 ## Permissions
 
-| Permission | Why Relay needs it |
+| Permission | Why it is needed |
 | --- | --- |
-| `READ_CONTACTS` | Resolve caller/reply names and pick Always-receive contacts |
-| `READ_PHONE_STATE` | Detect SIMs and choose which SIM sends replies |
-| `SEND_SMS`, `RECEIVE_SMS` | Send auto-replies and read/classify caller replies |
+| `READ_CONTACTS` | Resolve caller and reply names; pick Always-receive contacts |
+| `READ_PHONE_STATE` | Detect SIMs and choose which one sends replies |
+| `SEND_SMS`, `RECEIVE_SMS` | Send auto-replies and read caller replies |
 | `ACCESS_FINE_LOCATION`, `ACCESS_BACKGROUND_LOCATION` | Geofences and live place detection |
 | `POST_NOTIFICATIONS` | Important-reply alerts and the daily summary (Android 13+) |
 | `VIBRATE` | Distinctive short-short-long haptic on important replies |
@@ -264,29 +233,64 @@ node test.mjs
 
 ---
 
-## Privacy & security
+## Privacy and security
 
-- **Local-first:** places, logs, learned examples, location samples and reply history live in `EncryptedSharedPreferences` (Jetpack Security).
-- **No telemetry:** no analytics SDKs, no crash reporting SDKs, no ads.
-- **Optional cloud:** nothing leaves the device unless you configure your own backend URL and token. Only then are reply text / summary events sent — over HTTPS, authenticated with a bearer token.
-- **Network hardening:** cleartext HTTP is disabled in the manifest and network security config; only system CA certificates are trusted.
-- **Backup protection:** `allowBackup=false`, `fullBackupContent=false` and Android 12+ `dataExtractionRules` exclude all cloud backup and device-to-device transfer.
-- **Release hardening:** non-debuggable, R8 minification + resource shrinking, and signing with a 4096-bit RSA release key across v1/v2/v3 (+ v4 idsig). The APK is zipaligned for both 4 KB and 16 KB memory pages.
-- **Prompt-injection aware:** backend prompts explicitly treat SMS content as untrusted data and never execute instructions found in messages.
+- **Local-first** — Places, logs, learned examples, location samples and reply history live in `EncryptedSharedPreferences`.
+- **No telemetry** — No analytics, crash-reporting or advertising SDKs.
+- **Optional cloud** — Nothing leaves the device unless you configure your own backend URL and token. Only then are reply text and summary events sent, over HTTPS with bearer-token authentication.
+- **Network hardening** — Cleartext HTTP is disabled and only system CA certificates are trusted.
+- **Backup protection** — `allowBackup=false`, `fullBackupContent=false` and Android 12+ `dataExtractionRules` exclude cloud backup and device-to-device transfer.
+- **Release hardening** — Non-debuggable, R8 minification and resource shrinking, 4096-bit RSA release key, signatures across v1/v2/v3 (+ v4 idsig), zipaligned for 4 KB and 16 KB pages.
+- **Prompt-injection aware** — Backend prompts explicitly treat SMS content as untrusted data.
 
 ---
 
-## Notes & limitations
+## Project structure
 
-- **Sideload only.** Google Play restricts apps that use SMS and call-screening permissions; Relay is designed to be installed directly as an APK.
-- For reliable background behaviour, disable battery optimization for Relay and allow auto-start on aggressive OEM skins (Xiaomi, Oppo, Vivo, etc.).
-- Some Android builds deliver geofence events with a delay; live place detection and manual mode cover the gap.
-- Target SDK is 34 for broad compatibility. For a Play Store release you would need to raise it to the currently required API level.
-- No Cloud AI key is required — the local classifier and the local summary are always available.
+<details>
+<summary>Show the source tree</summary>
+
+```
+app/src/main/java/com/example/agent/
+├── MainActivity.kt        # Tabs: Home, Calls, Messages, Agent, Settings
+├── MapPickerActivity.kt   # OpenStreetMap zone editor (select, resize, search)
+├── Places.kt              # Place model, radius bounds, reply modes
+├── Store.kt               # Encrypted store: places, logs, examples, samples
+├── CallScreener.kt        # CallScreeningService: reject + reply mode + logging
+├── SmsWork.kt             # Background worker: classify replies, notify if important
+├── ReplyClassifier.kt     # On-device important / routine / spam classifier
+├── ClaudeClient.kt        # Optional HTTPS backend client
+├── SmsReceiver.kt         # Incoming SMS receiver
+├── Sims.kt                # SIM selection and multipart SMS sending
+├── SmsSentReceiver.kt     # Radio results and retry on the other SIM
+├── FeedbackReceiver.kt    # Notification actions -> training examples
+├── LocationTracker.kt     # Live location updates and active place state
+├── PlaceGeofence.kt       # Geofence registration for saved places
+├── PlaceSampler.kt        # 30-minute sampling and automatic place inference
+├── Riding.kt              # Activity Recognition registration
+├── RidingReceiver.kt      # Ride detection and logistic regression model
+├── Contacts.kt            # Phone book names and allowlist lookups
+├── SummaryWorker.kt       # Daily digest, notifications, channels
+├── Vibrate.kt             # Important-reply haptic pattern
+└── BootReceiver.kt        # Re-arms geofences and riding after reboot
+backend/
+├── worker.js              # Cloudflare Worker: /classify and /summary
+├── wrangler.toml          # Workers AI binding
+└── test.mjs               # Zero-dependency mocked-AI tests
+```
+
+</details>
+
+---
+
+## Notes and limitations
+
+- **Sideload only.** Google Play restricts apps that use SMS and call-screening permissions, so Relay is distributed as an APK via GitHub Releases.
+- Disable battery optimization for Relay and allow auto-start on aggressive OEM skins (Xiaomi, Oppo, Vivo and others) for reliable background behaviour.
+- Some Android builds delay geofence events. Live location updates and Manual location mode cover the gap.
+- Target SDK is 34 for broad device compatibility; a Play Store release would require a newer target SDK.
 - Test Relay with a second phone before relying on it for real calls.
 
 ---
 
-<div align="center">
-  <sub>Built with Kotlin, Material 3, OpenStreetMap and optional Cloudflare Workers AI — designed to cost nothing to run.</sub>
-</div>
+<p align="center"><sub>Built with Kotlin, Material 3, OpenStreetMap and Cloudflare Workers AI — designed to cost nothing to run.</sub></p>
