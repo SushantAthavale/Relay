@@ -250,7 +250,10 @@ class MainActivity : AppCompatActivity() {
         val store = Store(this)
         val evs = events()
         val screened = evs.count { it.optString("type") == "screened" }
+        val sent = evs.count { it.optString("type") == "sent" }
         val important = evs.count { it.optString("type") == "reply" && it.optString("label").equals("important", true) }
+        val routine = evs.count { it.optString("type") == "reply" && it.optString("label").equals("routine", true) }
+        val spam = evs.count { it.optString("type") == "reply" && it.optString("label").equals("spam", true) }
 
         col.addView(hero {
             addView(row {
@@ -307,11 +310,70 @@ class MainActivity : AppCompatActivity() {
         }
 
         col.addView(section("Today"))
-        col.addView(row(marginBottom = 8) {
-            addView(stat(screened.toString(), "Calls screened"), lp(1f))
-            addView(dividerV())
-            addView(stat(important.toString(), "Important replies"), lp(1f))
+        col.addView(card {
+            addView(row {
+                addView(metric(screened.toString(), "Calls screened"), lp(1f))
+                addView(dividerV())
+                addView(metric(sent.toString(), "Auto-replies"), lp(1f))
+                addView(dividerV())
+                addView(metric(important.toString(), "Important"), lp(1f))
+            })
+            if (important + routine + spam > 0) {
+                addView(spacer(14))
+                addView(replyBar(important, routine, spam))
+                addView(spacer(10))
+                addView(row {
+                    addView(legend(important, "Important", M3.attr.colorError), lp(1f))
+                    addView(legend(routine, "Routine", M3.attr.colorTertiary), lp(1f))
+                    addView(legend(spam, "Spam", M3.attr.colorOutline), lp(1f))
+                })
+            }
         })
+
+        col.addView(section("Recent activity"))
+        val recent = evs.filter { it.optString("type") == "screened" || it.optString("type") == "reply" }.reversed().take(3)
+        if (recent.isEmpty()) {
+            col.addView(card { addView(text("No activity yet. Screened calls and replies will appear here.", Style.bodyMedium, Color.onSurfaceVariant)) })
+        } else for (e in recent) {
+            val type = e.optString("type")
+            val number = e.optString("number", "unknown")
+            val name = ContactNames.nameFor(this, number)
+            val t = hhmm(e.optLong("t"))
+            col.addView(card {
+                addView(row {
+                    addView(iconCircle(if (type == "screened") R.drawable.ic_calls else R.drawable.ic_messages))
+                    addView(textBlock {
+                        addView(text(name ?: number, Style.titleMedium, Color.onSurface, true))
+                        if (type == "screened") {
+                            addView(text("Screened · $t", Style.bodySmall, Color.onSurfaceVariant))
+                        } else {
+                            val body = e.optString("text").replace('\n', ' ')
+                            val preview = if (body.length > 48) body.take(48) + "…" else body
+                            addView(text((if (preview.isBlank()) "Reply" else "“$preview”") + " · $t", Style.bodySmall, Color.onSurfaceVariant))
+                        }
+                    })
+                    if (type == "screened") {
+                        val mode = e.optString("label").takeIf { it in Place.REPLY_MODES } ?: Place.MODE_BOTH
+                        if (mode != Place.MODE_REPLY) addView(chip("Messaged", M3.attr.colorTertiaryContainer, M3.attr.colorOnTertiaryContainer))
+                        else addView(chip("Silent", M3.attr.colorSurfaceVariant, M3.attr.colorOnSurfaceVariant))
+                    } else {
+                        val (bg, fg, tag) = when (e.optString("label").lowercase()) {
+                            "important" -> Triple(M3.attr.colorErrorContainer, M3.attr.colorOnErrorContainer, "Important")
+                            "spam" -> Triple(M3.attr.colorSurfaceVariant, M3.attr.colorOnSurfaceVariant, "Spam")
+                            else -> Triple(M3.attr.colorTertiaryContainer, M3.attr.colorOnTertiaryContainer, "Routine")
+                        }
+                        addView(chip(tag, bg, fg))
+                    }
+                }.apply { gravity = Gravity.CENTER_VERTICAL })
+            }.apply {
+                isClickable = true
+                isFocusable = true
+                setOnClickListener {
+                    currentTab = if (type == "screened") R.id.nav_calls else R.id.nav_messages
+                    render()
+                }
+            })
+        }
 
         col.addView(section("Today's summary"))
         col.addView(card {
@@ -757,7 +819,36 @@ class MainActivity : AppCompatActivity() {
             addView(inner)
         }
     }
-    private fun stat(value: String, label: String): View = card { addView(text(value, Style.titleLarge, Color.onSurface, true)); addView(text(label, Style.bodySmall, Color.onSurfaceVariant)) }
+    private fun metric(value: String, label: String): View = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        addView(text(value, Style.titleLarge, Color.onSurface, true))
+        addView(text(label, Style.bodySmall, Color.onSurfaceVariant))
+    }
+    private fun replyBar(important: Int, routine: Int, spam: Int): View {
+        val bar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            background = GradientDrawable().apply { cornerRadius = dp(5).toFloat(); setColor(c(M3.attr.colorSurfaceVariant)) }
+            clipToOutline = true
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(10))
+        }
+        for ((n, attr) in listOf(important to M3.attr.colorError, routine to M3.attr.colorTertiary, spam to M3.attr.colorOutline)) {
+            if (n <= 0) continue
+            bar.addView(View(this).apply {
+                setBackgroundColor(c(attr))
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, n.toFloat())
+            })
+        }
+        return bar
+    }
+    private fun legend(count: Int, label: String, attr: Int): LinearLayout = LinearLayout(this).apply {
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
+        addView(View(this@MainActivity).apply {
+            background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(c(attr)) }
+            layoutParams = LinearLayout.LayoutParams(dp(8), dp(8))
+        })
+        addView(text("$label $count", Style.labelMedium, Color.onSurfaceVariant).apply { setPadding(dp(6), 0, 0, 0) })
+    }
     private fun row(marginBottom: Int = 0, block: LinearLayout.() -> Unit): LinearLayout = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; block(); layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(marginBottom) } }
     private fun textBlock(block: LinearLayout.() -> Unit): LinearLayout = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(12), 0, dp(12), 0); block(); layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f) }
     private fun iconCircle(res: Int): View {
