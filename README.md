@@ -5,6 +5,8 @@
 
   **Zero-cost call screening, auto-reply and smart reply triage for Android.**
 
+  <a href="https://github.com/SushantAthavale/Relay/releases/latest"><strong>Download the latest APK</strong></a>
+
   <p>
     <img src="https://img.shields.io/badge/Platform-Android%2010%2B%20(API%2029)-3DDC84?style=flat-square&logo=android&logoColor=white" alt="Android 10+">
     <img src="https://img.shields.io/badge/Language-Kotlin%202.0-7F52FF?style=flat-square&logo=kotlin&logoColor=white" alt="Kotlin">
