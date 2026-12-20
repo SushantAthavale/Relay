@@ -14,7 +14,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/SushantAthavale/Relay/releases/latest"><img src="https://img.shields.io/github/v/release/SushantAthavale/Relay?style=flat-square&color=16a34a" alt="Latest release"></a>
+  <a href="https://github.com/SushantAthavale/Relay/releases/latest"><img src="https://img.shields.io/github/v/release/SushantAthavale/Relay?style=flat-square&color=16a34a&label=release" alt="Latest release"></a>
   <img src="https://img.shields.io/badge/Android-10%2B-3DDC84?style=flat-square&logo=android&logoColor=white" alt="Android 10+">
   <img src="https://img.shields.io/badge/Kotlin-2.0-7F52FF?style=flat-square&logo=kotlin&logoColor=white" alt="Kotlin 2.0">
   <img src="https://img.shields.io/badge/UI-Material%203-1B1B1B?style=flat-square&logo=materialdesign&logoColor=white" alt="Material 3">
