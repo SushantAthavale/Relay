@@ -10,7 +10,11 @@ import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.content.res.ColorStateList
 import android.graphics.Color
+import android.graphics.ImageDecoder
 import android.graphics.Typeface
+import android.graphics.drawable.Animatable2
+import android.graphics.drawable.AnimatedImageDrawable
+import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.location.Location
 import android.net.Uri
@@ -82,6 +86,12 @@ class MainActivity : AppCompatActivity() {
         render()
     }
 
+    private val pickContact = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { res ->
+        if (res.resultCode != Activity.RESULT_OK) return@registerForActivityResult
+        val uri = res.data?.data ?: return@registerForActivityResult
+        runCatching { contentResolver.query(uri, arrayOf(ContactsContract.CommonDataKinds.Phone.NUMBER, ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME), null, null, null)?.use { if (it.moveToFirst()) Store(this).addDirect(it.getString(0), it.getString(1) ?: "") } }
+        render()
+    }
     private var pendingPlaceId: String? = null
     private val mapPicker = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { res ->
         val pid = res.data?.getStringExtra("placeId") ?: pendingPlaceId
@@ -175,6 +185,61 @@ class MainActivity : AppCompatActivity() {
         perms.launch(arrayOf(Manifest.permission.READ_CONTACTS, Manifest.permission.SEND_SMS, Manifest.permission.RECEIVE_SMS, Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.POST_NOTIFICATIONS, Manifest.permission.ACTIVITY_RECOGNITION))
         SummaryWorker.schedule(this)
         PlaceSampler.schedule(this)
+        checkAndShowIntro()
+    }
+
+    private fun checkAndShowIntro() {
+        val today = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
+        val prefs = getSharedPreferences("relay_intro", MODE_PRIVATE)
+        if (prefs.getString("last_intro_date", "") == today) return
+
+        val isDark = (resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK) == android.content.res.Configuration.UI_MODE_NIGHT_YES
+        val rawId = if (isDark) R.raw.intro_white else R.raw.intro_black
+
+        val overlay = FrameLayout(this).apply {
+            setBackgroundColor(c(android.R.attr.colorBackground))
+            layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+            elevation = 100f
+            isClickable = true
+            isFocusable = true
+        }
+
+        val img = ImageView(this).apply {
+            layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT).apply {
+                gravity = Gravity.CENTER
+            }
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            try {
+                val source = ImageDecoder.createSource(resources, rawId)
+                val drawable = ImageDecoder.decodeDrawable(source)
+                setImageDrawable(drawable)
+                if (drawable is AnimatedImageDrawable) {
+                    drawable.start()
+                    drawable.registerAnimationCallback(object : Animatable2.AnimationCallback() {
+                        override fun onAnimationEnd(d: Drawable?) {
+                            dismissIntro(overlay, today, prefs)
+                        }
+                    })
+                } else {
+                    postDelayed({ dismissIntro(overlay, today, prefs) }, 3000)
+                }
+            } catch (e: Exception) {
+                dismissIntro(overlay, today, prefs)
+                return
+            }
+        }
+
+        overlay.addView(img)
+        overlay.setOnClickListener { dismissIntro(overlay, today, prefs) }
+
+        val root = findViewById<ViewGroup>(android.R.id.content)
+        root.addView(overlay)
+    }
+
+    private fun dismissIntro(overlay: FrameLayout, today: String, prefs: android.content.SharedPreferences) {
+        prefs.edit().putString("last_intro_date", today).apply()
+        val root = findViewById<ViewGroup>(android.R.id.content)
+        root.removeView(overlay)
     }
 
     private val stateReceiver = object : BroadcastReceiver() {
@@ -262,7 +327,7 @@ class MainActivity : AppCompatActivity() {
 
         col.addView(hero {
             addView(row {
-                addView(iconCircle(R.drawable.ic_logo))
+                addView(iconCircle(R.drawable.logo_hero))
                 addView(textBlock {
                     addView(text("Relay", Style.titleLarge, Color.colorOnPrimary, true))
                     addView(text("Zero-cost call screening", Style.bodyMedium, Color.colorOnPrimary).apply { alpha = 0.7f })
@@ -397,15 +462,13 @@ class MainActivity : AppCompatActivity() {
     private fun renderCalls(col: LinearLayout) {
         val store = Store(this)
         col.addView(section("Always receive"))
-        col.addView(text("Starred contacts and contacts you add here ring through normally.", Style.bodyMedium, Color.onSurfaceVariant))
+        col.addView(text("These contacts ring through normally. Relay ignores them.", Style.bodyMedium, Color.onSurfaceVariant))
 
         val direct = runCatching { JSONObject(store.directJson()) }.getOrDefault(JSONObject())
         val keys = direct.keys().asSequence().toList()
-        val starred = store.starredNumbers() - keys.toSet()
-        if (keys.isEmpty() && starred.isEmpty()) {
+        if (keys.isEmpty()) {
             col.addView(card { addView(text("No direct contacts yet.", Style.bodyMedium, Color.onSurfaceVariant)) })
-        }
-        for (k in keys) {
+        } else for (k in keys) {
             val label = direct.optString(k, k)
             col.addView(card {
                 addView(row {
@@ -415,19 +478,6 @@ class MainActivity : AppCompatActivity() {
                         addView(text(k, Style.bodySmall, Color.onSurfaceVariant))
                     })
                     addView(btn("Remove", BtnKind.text) { Store(this@MainActivity).removeDirect(k); render() })
-                }.apply { gravity = Gravity.CENTER_VERTICAL })
-            })
-        }
-        for (num in starred) {
-            val name = ContactNames.nameFor(this, num)
-            col.addView(card {
-                addView(row {
-                    addView(avatar(name ?: num))
-                    addView(textBlock {
-                        addView(text(name ?: num, Style.titleMedium, Color.onSurface, true))
-                        addView(text(if (name != null) "$num · Starred" else "Starred in contacts", Style.bodySmall, Color.onSurfaceVariant))
-                    })
-                    addView(chip("Starred", M3.attr.colorSecondaryContainer, M3.attr.colorOnSecondaryContainer))
                 }.apply { gravity = Gravity.CENTER_VERTICAL })
             })
         }
@@ -459,41 +509,7 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun addContact() {
-        if (ContextCompat.checkSelfPermission(this, Manifest.permission.READ_CONTACTS) != PackageManager.PERMISSION_GRANTED) {
-            perms.launch(arrayOf(Manifest.permission.READ_CONTACTS))
-            return
-        }
-        val people = LinkedHashMap<String, String>()
-        try {
-            contentResolver.query(
-                ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
-                arrayOf(ContactsContract.CommonDataKinds.Phone.NUMBER, ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME),
-                null, null, ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME + " ASC"
-            )?.use {
-                while (it.moveToNext()) {
-                    val num = it.getString(0)?.takeIf { v -> v.isNotBlank() } ?: continue
-                    people.putIfAbsent(num, it.getString(1) ?: "")
-                }
-            }
-        } catch (_: Exception) {}
-        if (people.isEmpty()) { Toast.makeText(this, "No contacts found", Toast.LENGTH_SHORT).show(); return }
-        val numbers = people.keys.toList()
-        val labels = numbers.map { n -> val nm = people[n].orEmpty(); if (nm.isBlank()) n else "$nm · $n" }.toTypedArray()
-        val checked = BooleanArray(numbers.size)
-        MaterialAlertDialogBuilder(this)
-            .setTitle("Add contacts")
-            .setMultiChoiceItems(labels, checked) { _, which, isChecked -> checked[which] = isChecked }
-            .setNegativeButton("Cancel", null)
-            .setPositiveButton("Add") { _, _ ->
-                val store = Store(this)
-                var added = 0
-                numbers.forEachIndexed { i, n -> if (checked[i]) { store.addDirect(n, people[n] ?: ""); added++ } }
-                if (added > 0) Toast.makeText(this, "$added contact(s) added", Toast.LENGTH_SHORT).show()
-                render()
-            }
-            .show()
-    }
+    private fun addContact() { pickContact.launch(Intent(Intent.ACTION_PICK, ContactsContract.CommonDataKinds.Phone.CONTENT_URI)) }
 
     private fun renderMessages(col: LinearLayout) {
         val store = Store(this)

@@ -285,9 +285,6 @@ class Store(ctx: Context) {
     fun setAllowed(nums: Set<String>) =
         p.edit().putStringSet("allowed", nums.map(::key).toSet()).apply()
 
-    /** Normalized numbers of starred device contacts (always ring through). */
-    fun starredNumbers(): Set<String> = p.getStringSet("allowed", emptySet()) ?: emptySet()
-
     /** Contacts the user picked to always ring through (never screened). */
     @Synchronized
     fun addDirect(number: String, label: String) {
