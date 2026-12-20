@@ -286,6 +286,7 @@ backend/
 ## Notes and limitations
 
 - **Sideload only.** Google Play restricts apps that use SMS and call-screening permissions, so Relay is distributed as an APK via GitHub Releases.
+- **Play Protect warning.** Sideloaded builds that request SMS and call-screening access may trigger "app blocked to protect your device". This is expected for self-signed APKs outside Play; tap **More details → Install anyway**, or verify the APK against the release SHA-256. On a development device, `adb shell settings put global verifier_verify_adb_installs 0` skips Play Protect scanning for ADB installs.
 - Disable battery optimization for Relay and allow auto-start on aggressive OEM skins (Xiaomi, Oppo, Vivo and others) for reliable background behaviour.
 - Some Android builds delay geofence events. Live location updates and Manual location mode cover the gap.
 - Target SDK is 34 for broad device compatibility; a Play Store release would require a newer target SDK.

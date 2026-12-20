@@ -115,12 +115,11 @@ object Notifier {
 class SummaryWorker(ctx: Context, params: WorkerParameters) : Worker(ctx, params) {
     override fun doWork(): Result {
         val store = Store(applicationContext)
-        if (store.eventsJson() == "[]") return Result.success()
+        if (store.eventsTodayJson() == "[]") return Result.success()
         return try {
             val summary = generate(applicationContext)
             Notifier.post(applicationContext, Notifier.CH_SUMMARY, "Today's call summary", summary,
                 smallIcon = R.drawable.ic_agent, tabId = R.id.nav_home, category = NotificationCompat.CATEGORY_STATUS)
-            store.clearEvents()
             Result.success()
         } catch (e: Exception) { Result.retry() }
     }
@@ -129,12 +128,13 @@ class SummaryWorker(ctx: Context, params: WorkerParameters) : Worker(ctx, params
         /** Builds the detailed summary (LLM if reachable, otherwise a local digest). Stores it in-app. */
         fun generate(ctx: Context): String {
             val store = Store(ctx)
-            val events = store.eventsJson()
+            val events = store.eventsTodayJson()
             val text = if (events == "[]") "No screened calls today."
                 else try {
                     ClaudeClient.summarize(events).ifBlank { local(ctx, events) }
                 } catch (e: Exception) { local(ctx, events) }
             store.lastSummary = text
+            store.lastSummaryAt = System.currentTimeMillis()
             return text
         }
 

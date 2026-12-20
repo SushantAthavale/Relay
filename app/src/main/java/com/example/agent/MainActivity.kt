@@ -15,6 +15,7 @@ import android.graphics.drawable.GradientDrawable
 import android.location.Location
 import android.net.Uri
 import android.os.Bundle
+import android.os.PowerManager
 import android.provider.ContactsContract
 import android.text.InputType
 import android.view.Gravity
@@ -32,6 +33,7 @@ import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
+import androidx.appcompat.app.AppCompatDelegate
 import androidx.appcompat.widget.SwitchCompat
 import androidx.core.content.ContextCompat
 import com.google.android.gms.location.LocationServices
@@ -47,9 +49,9 @@ import com.google.android.material.textfield.TextInputLayout
 import org.json.JSONArray
 import org.json.JSONObject
 import java.text.SimpleDateFormat
+import java.util.Calendar
 import java.util.Date
 import java.util.Locale
-import kotlin.concurrent.thread
 import com.google.android.material.R as M3
 
 class MainActivity : AppCompatActivity() {
@@ -79,12 +81,7 @@ class MainActivity : AppCompatActivity() {
         else { Store(this).ridingEnabled = false; Toast.makeText(this, "Activity permission needed to detect rides", Toast.LENGTH_LONG).show() }
         render()
     }
-    private val pickContact = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { res ->
-        if (res.resultCode != Activity.RESULT_OK) return@registerForActivityResult
-        val uri = res.data?.data ?: return@registerForActivityResult
-        runCatching { contentResolver.query(uri, arrayOf(ContactsContract.CommonDataKinds.Phone.NUMBER, ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME), null, null, null)?.use { if (it.moveToFirst()) Store(this).addDirect(it.getString(0), it.getString(1) ?: "") } }
-        render()
-    }
+
     private var pendingPlaceId: String? = null
     private val mapPicker = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { res ->
         val pid = res.data?.getStringExtra("placeId") ?: pendingPlaceId
@@ -107,10 +104,15 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        AppCompatDelegate.setDefaultNightMode(when (Store(this).themeMode) {
+            1 -> AppCompatDelegate.MODE_NIGHT_NO
+            2 -> AppCompatDelegate.MODE_NIGHT_YES
+            else -> AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM
+        })
         super.onCreate(savedInstanceState)
         // Block screenshots/screen recording/recent-apps thumbnails of call logs and messages.
         window.setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE)
-        currentTab = intent.getIntExtra("tab", currentTab)
+        currentTab = savedInstanceState?.getInt("tab", currentTab) ?: intent.getIntExtra("tab", currentTab)
         screen = FrameLayout(this)
         toolbar = MaterialToolbar(this).apply {
             setBackgroundColor(c(android.R.attr.colorBackground))
@@ -186,6 +188,11 @@ class MainActivity : AppCompatActivity() {
         if (tab != 0) { currentTab = tab; render() }
     }
 
+    override fun onSaveInstanceState(outState: Bundle) {
+        outState.putInt("tab", currentTab)
+        super.onSaveInstanceState(outState)
+    }
+
     override fun onResume() {
         super.onResume()
         ContactNames.clearCache()
@@ -248,12 +255,10 @@ class MainActivity : AppCompatActivity() {
 
     private fun renderHome(col: LinearLayout) {
         val store = Store(this)
-        val evs = events()
+        val evs = events().filter { it.optLong("t") >= todayStart() }
         val screened = evs.count { it.optString("type") == "screened" }
         val sent = evs.count { it.optString("type") == "sent" }
         val important = evs.count { it.optString("type") == "reply" && it.optString("label").equals("important", true) }
-        val routine = evs.count { it.optString("type") == "reply" && it.optString("label").equals("routine", true) }
-        val spam = evs.count { it.optString("type") == "reply" && it.optString("label").equals("spam", true) }
 
         col.addView(hero {
             addView(row {
@@ -264,8 +269,23 @@ class MainActivity : AppCompatActivity() {
                 })
             }.apply { gravity = Gravity.CENTER_VERTICAL })
             addView(spacer(14))
+            val roleOk = runCatching { getSystemService(RoleManager::class.java)?.isRoleHeld(RoleManager.ROLE_CALL_SCREENING) == true }.getOrDefault(false)
+            val locOk = ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+            val needsSetup = store.agentCalls && (!roleOk || (!locOk && !store.riding))
             addView(row {
                 when {
+                    !store.agentCalls -> {
+                        addView(chip("Paused", M3.attr.colorSurfaceVariant, M3.attr.colorOnSurfaceVariant))
+                        addView(text("Call handling is off in Agent", Style.bodyMedium, Color.colorOnPrimary).apply { alpha = 0.8f; setPadding(dp(10), 0, 0, 0) })
+                    }
+                    !roleOk -> {
+                        addView(chip("Action needed", M3.attr.colorErrorContainer, M3.attr.colorOnErrorContainer))
+                        addView(text("Tap to allow call screening", Style.bodyMedium, Color.colorOnPrimary).apply { alpha = 0.8f; setPadding(dp(10), 0, 0, 0) })
+                    }
+                    !locOk && !store.riding -> {
+                        addView(chip("Action needed", M3.attr.colorErrorContainer, M3.attr.colorOnErrorContainer))
+                        addView(text("Location permission needed for places", Style.bodyMedium, Color.colorOnPrimary).apply { alpha = 0.8f; setPadding(dp(10), 0, 0, 0) })
+                    }
                     store.riding -> {
                         addView(chip("Riding", M3.attr.colorTertiaryContainer, M3.attr.colorOnTertiaryContainer))
                         addView(text("Screening calls while you ride", Style.bodyMedium, Color.colorOnPrimary).apply { alpha = 0.8f; setPadding(dp(10), 0, 0, 0) })
@@ -284,16 +304,35 @@ class MainActivity : AppCompatActivity() {
                         addView(text("Learning your places from location", Style.bodyMedium, Color.colorOnPrimary).apply { alpha = 0.8f; setPadding(dp(10), 0, 0, 0) })
                     }
                 }
-            }.apply { gravity = Gravity.CENTER_VERTICAL })
-            addView(spacer(14))
+            }.apply {
+                gravity = Gravity.CENTER_VERTICAL
+                if (!store.agentCalls || needsSetup) {
+                    isClickable = true
+                    isFocusable = true
+                    setOnClickListener {
+                        when {
+                            store.agentCalls && !roleOk -> requestScreeningRole()
+                            !store.agentCalls -> { currentTab = R.id.nav_agent; render() }
+                            !locOk -> perms.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION))
+                        }
+                    }
+                }
+            })
+            addView(spacer(16))
             addView(row {
-                addView(btn("Refresh summary", BtnKind.inverse) { refreshSummary(it) }, lp(1f))
-                addView(gap(8))
-                val la = store.lastLocLat.toDouble()
-                val ln = store.lastLocLng.toDouble()
-                addView(btn("Google Maps", BtnKind.inverse) {
-                    if (!la.isNaN() && !ln.isNaN()) openInMaps(la, ln) else Toast.makeText(this@MainActivity, "No location fix yet", Toast.LENGTH_SHORT).show()
-                }, lp(1f))
+                val metrics = listOf(screened.toString() to "Calls screened", sent.toString() to "Auto-replies", important.toString() to "Important")
+                metrics.forEachIndexed { i, m ->
+                    if (i > 0) addView(View(this@MainActivity).apply {
+                        setBackgroundColor(c(M3.attr.colorOnPrimary))
+                        alpha = 0.25f
+                        layoutParams = LinearLayout.LayoutParams(dp(1), dp(36)).apply { leftMargin = dp(8); rightMargin = dp(8) }
+                    })
+                    addView(LinearLayout(this@MainActivity).apply {
+                        orientation = LinearLayout.VERTICAL
+                        addView(text(m.first, Style.titleLarge, Color.colorOnPrimary, true))
+                        addView(text(m.second, Style.bodySmall, Color.colorOnPrimary).apply { alpha = 0.7f })
+                    }, lp(1f))
+                }
             })
         })
 
@@ -308,27 +347,6 @@ class MainActivity : AppCompatActivity() {
             })
             return
         }
-
-        col.addView(section("Today"))
-        col.addView(card {
-            addView(row {
-                addView(metric(screened.toString(), "Calls screened"), lp(1f))
-                addView(dividerV())
-                addView(metric(sent.toString(), "Auto-replies"), lp(1f))
-                addView(dividerV())
-                addView(metric(important.toString(), "Important"), lp(1f))
-            })
-            if (important + routine + spam > 0) {
-                addView(spacer(14))
-                addView(replyBar(important, routine, spam))
-                addView(spacer(10))
-                addView(row {
-                    addView(legend(important, "Important", M3.attr.colorError), lp(1f))
-                    addView(legend(routine, "Routine", M3.attr.colorTertiary), lp(1f))
-                    addView(legend(spam, "Spam", M3.attr.colorOutline), lp(1f))
-                })
-            }
-        })
 
         col.addView(section("Recent activity"))
         val recent = evs.filter { it.optString("type") == "screened" || it.optString("type") == "reply" }.reversed().take(3)
@@ -374,23 +392,20 @@ class MainActivity : AppCompatActivity() {
                 }
             })
         }
-
-        col.addView(section("Today's summary"))
-        col.addView(card {
-            val summary = store.lastSummary.ifBlank { "No summary yet. It appears here at the end of the day, or tap Refresh summary above." }
-            addView(text(summary, Style.bodyLarge, Color.onSurface))
-        })
     }
 
     private fun renderCalls(col: LinearLayout) {
+        val store = Store(this)
         col.addView(section("Always receive"))
-        col.addView(text("These contacts ring through normally. Relay ignores them.", Style.bodyMedium, Color.onSurfaceVariant))
+        col.addView(text("Starred contacts and contacts you add here ring through normally.", Style.bodyMedium, Color.onSurfaceVariant))
 
-        val direct = runCatching { JSONObject(Store(this).directJson()) }.getOrDefault(JSONObject())
+        val direct = runCatching { JSONObject(store.directJson()) }.getOrDefault(JSONObject())
         val keys = direct.keys().asSequence().toList()
-        if (keys.isEmpty()) {
+        val starred = store.starredNumbers() - keys.toSet()
+        if (keys.isEmpty() && starred.isEmpty()) {
             col.addView(card { addView(text("No direct contacts yet.", Style.bodyMedium, Color.onSurfaceVariant)) })
-        } else for (k in keys) {
+        }
+        for (k in keys) {
             val label = direct.optString(k, k)
             col.addView(card {
                 addView(row {
@@ -403,10 +418,23 @@ class MainActivity : AppCompatActivity() {
                 }.apply { gravity = Gravity.CENTER_VERTICAL })
             })
         }
+        for (num in starred) {
+            val name = ContactNames.nameFor(this, num)
+            col.addView(card {
+                addView(row {
+                    addView(avatar(name ?: num))
+                    addView(textBlock {
+                        addView(text(name ?: num, Style.titleMedium, Color.onSurface, true))
+                        addView(text(if (name != null) "$num · Starred" else "Starred in contacts", Style.bodySmall, Color.onSurfaceVariant))
+                    })
+                    addView(chip("Starred", M3.attr.colorSecondaryContainer, M3.attr.colorOnSecondaryContainer))
+                }.apply { gravity = Gravity.CENTER_VERTICAL })
+            })
+        }
         col.addView(btn("Add contact", BtnKind.outlined) { addContact() })
 
         col.addView(section("Screened calls"))
-        val calls = events().filter { it.optString("type") == "screened" }.reversed()
+        val calls = events().filter { it.optString("type") == "screened" && it.optLong("t") >= todayStart() }.reversed()
         if (calls.isEmpty()) {
             col.addView(card { addView(text("No screened calls yet.", Style.bodyMedium, Color.onSurfaceVariant)) })
             return
@@ -431,7 +459,41 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun addContact() { pickContact.launch(Intent(Intent.ACTION_PICK, ContactsContract.CommonDataKinds.Phone.CONTENT_URI)) }
+    private fun addContact() {
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.READ_CONTACTS) != PackageManager.PERMISSION_GRANTED) {
+            perms.launch(arrayOf(Manifest.permission.READ_CONTACTS))
+            return
+        }
+        val people = LinkedHashMap<String, String>()
+        try {
+            contentResolver.query(
+                ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
+                arrayOf(ContactsContract.CommonDataKinds.Phone.NUMBER, ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME),
+                null, null, ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME + " ASC"
+            )?.use {
+                while (it.moveToNext()) {
+                    val num = it.getString(0)?.takeIf { v -> v.isNotBlank() } ?: continue
+                    people.putIfAbsent(num, it.getString(1) ?: "")
+                }
+            }
+        } catch (_: Exception) {}
+        if (people.isEmpty()) { Toast.makeText(this, "No contacts found", Toast.LENGTH_SHORT).show(); return }
+        val numbers = people.keys.toList()
+        val labels = numbers.map { n -> val nm = people[n].orEmpty(); if (nm.isBlank()) n else "$nm · $n" }.toTypedArray()
+        val checked = BooleanArray(numbers.size)
+        MaterialAlertDialogBuilder(this)
+            .setTitle("Add contacts")
+            .setMultiChoiceItems(labels, checked) { _, which, isChecked -> checked[which] = isChecked }
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Add") { _, _ ->
+                val store = Store(this)
+                var added = 0
+                numbers.forEachIndexed { i, n -> if (checked[i]) { store.addDirect(n, people[n] ?: ""); added++ } }
+                if (added > 0) Toast.makeText(this, "$added contact(s) added", Toast.LENGTH_SHORT).show()
+                render()
+            }
+            .show()
+    }
 
     private fun renderMessages(col: LinearLayout) {
         val store = Store(this)
@@ -451,6 +513,20 @@ class MainActivity : AppCompatActivity() {
             addView(spacer(12))
             addView(btn("Edit riding message", BtnKind.tonal) { editMessage("Riding auto-reply", store.ridingReply) { Store(this@MainActivity).ridingReply = it } })
         })
+
+        for (pl in store.places()) {
+            col.addView(card {
+                addView(text("At ${pl.label}", Style.titleMedium, Color.onSurface, true))
+                addView(spacer(4))
+                addView(text(pl.customReply.ifBlank { store.autoReply }, Style.bodyLarge, Color.onSurface))
+                addView(spacer(12))
+                addView(btn("Edit ${pl.label} message", BtnKind.tonal) {
+                    editMessage("At ${pl.label}", pl.customReply.ifBlank { store.autoReply }) { v ->
+                        Store(this@MainActivity).upsertPlace(pl.copy(customReply = v))
+                    }
+                })
+            })
+        }
 
         if (Sims.count(this) >= 2) {
             col.addView(section("Sending SIM"))
@@ -723,12 +799,66 @@ class MainActivity : AppCompatActivity() {
             col.addView(text("Auto places refine themselves from your samples until you edit them. Map data © OpenStreetMap contributors.", Style.bodySmall, Color.onSurfaceVariant).apply { setPadding(0, dp(10), 0, 0) })
         }
 
-        col.addView(section("About"))
+        col.addView(section("Appearance"))
         col.addView(card {
-            addView(text("Relay 1.0", Style.titleMedium, Color.onSurface, true))
+            addView(text("Theme", Style.titleMedium, Color.onSurface, true))
             addView(spacer(4))
-            addView(text("Zero-cost call screening. SMS replies are analyzed by the backend, with an on-device fallback when offline.", Style.bodyMedium, Color.onSurfaceVariant))
+            addView(text("System follows your device's dark theme.", Style.bodyMedium, Color.onSurfaceVariant))
+            addView(spacer(12))
+            val mode = store.themeMode
+            addView(row {
+                addView(btn("System", if (mode == 0) BtnKind.filled else BtnKind.outlined) { setThemeMode(0) }, lp(1f))
+                addView(gap(8))
+                addView(btn("Light", if (mode == 1) BtnKind.filled else BtnKind.outlined) { setThemeMode(1) }, lp(1f))
+                addView(gap(8))
+                addView(btn("Dark", if (mode == 2) BtnKind.filled else BtnKind.outlined) { setThemeMode(2) }, lp(1f))
+            })
         })
+
+        col.addView(section("Reliability"))
+        col.addView(card {
+            val pm = getSystemService(PowerManager::class.java)
+            val unrestricted = runCatching { pm.isIgnoringBatteryOptimizations(packageName) }.getOrDefault(false)
+            addView(row {
+                addView(text("Run in background", Style.titleMedium, Color.onSurface, true), lp(1f))
+                addView(chip(if (unrestricted) "Unrestricted" else "Restricted", if (unrestricted) M3.attr.colorTertiaryContainer else M3.attr.colorSurfaceVariant, if (unrestricted) M3.attr.colorOnTertiaryContainer else M3.attr.colorOnSurfaceVariant))
+            }.apply { gravity = Gravity.CENTER_VERTICAL })
+            addView(spacer(4))
+            addView(text(if (unrestricted) "Relay can screen calls, detect places and send auto-replies in the background." else "Android may pause screening, place detection and auto-replies to save battery.", Style.bodyMedium, Color.onSurfaceVariant))
+            if (!unrestricted) {
+                addView(spacer(12))
+                addView(btn("Allow background", BtnKind.tonal) { requestBatteryExemption() })
+            }
+        })
+
+        col.addView(section("About"))
+        val pi = runCatching { packageManager.getPackageInfo(packageName, 0) }.getOrNull()
+        col.addView(card {
+            addView(text("Relay", Style.titleMedium, Color.onSurface, true))
+            addView(text("Version ${pi?.versionName.orEmpty()} (${pi?.longVersionCode ?: 0})", Style.bodySmall, Color.onSurfaceVariant))
+            addView(spacer(8))
+            addView(text("Zero-cost call screening. Replies are classified on-device; an optional self-hosted AI backend can be configured.", Style.bodyMedium, Color.onSurfaceVariant))
+            addView(spacer(8))
+            addView(text("Map data © OpenStreetMap contributors · osmdroid · Material Components", Style.bodySmall, Color.onSurfaceVariant))
+        })
+    }
+
+    private fun setThemeMode(mode: Int) {
+        Store(this).themeMode = mode
+        AppCompatDelegate.setDefaultNightMode(when (mode) {
+            1 -> AppCompatDelegate.MODE_NIGHT_NO
+            2 -> AppCompatDelegate.MODE_NIGHT_YES
+            else -> AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM
+        })
+        render()
+    }
+
+    private fun requestBatteryExemption() {
+        val i = Intent(android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName"))
+        runCatching { startActivity(i) }.onFailure {
+            runCatching { startActivity(Intent(android.provider.Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) }
+                .onFailure { Toast.makeText(this, "Battery settings not available", Toast.LENGTH_SHORT).show() }
+        }
     }
 
     private fun setLocationManual(manual: Boolean) {
@@ -748,6 +878,9 @@ class MainActivity : AppCompatActivity() {
 
     private fun events(): List<JSONObject> = runCatching { val a = JSONArray(Store(this).eventsJson()); (0 until a.length()).map { a.getJSONObject(it) } }.getOrDefault(emptyList())
     private fun hhmm(t: Long) = if (t <= 0) "" else SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(t))
+    private fun todayStart(): Long = Calendar.getInstance().apply {
+        set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0); set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0)
+    }.timeInMillis
 
     // ---- design tokens & view helpers --------------------------------------
 
@@ -818,36 +951,6 @@ class MainActivity : AppCompatActivity() {
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(12) }
             addView(inner)
         }
-    }
-    private fun metric(value: String, label: String): View = LinearLayout(this).apply {
-        orientation = LinearLayout.VERTICAL
-        addView(text(value, Style.titleLarge, Color.onSurface, true))
-        addView(text(label, Style.bodySmall, Color.onSurfaceVariant))
-    }
-    private fun replyBar(important: Int, routine: Int, spam: Int): View {
-        val bar = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            background = GradientDrawable().apply { cornerRadius = dp(5).toFloat(); setColor(c(M3.attr.colorSurfaceVariant)) }
-            clipToOutline = true
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(10))
-        }
-        for ((n, attr) in listOf(important to M3.attr.colorError, routine to M3.attr.colorTertiary, spam to M3.attr.colorOutline)) {
-            if (n <= 0) continue
-            bar.addView(View(this).apply {
-                setBackgroundColor(c(attr))
-                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, n.toFloat())
-            })
-        }
-        return bar
-    }
-    private fun legend(count: Int, label: String, attr: Int): LinearLayout = LinearLayout(this).apply {
-        orientation = LinearLayout.HORIZONTAL
-        gravity = Gravity.CENTER_VERTICAL
-        addView(View(this@MainActivity).apply {
-            background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(c(attr)) }
-            layoutParams = LinearLayout.LayoutParams(dp(8), dp(8))
-        })
-        addView(text("$label $count", Style.labelMedium, Color.onSurfaceVariant).apply { setPadding(dp(6), 0, 0, 0) })
     }
     private fun row(marginBottom: Int = 0, block: LinearLayout.() -> Unit): LinearLayout = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; block(); layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(marginBottom) } }
     private fun textBlock(block: LinearLayout.() -> Unit): LinearLayout = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(12), 0, dp(12), 0); block(); layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f) }
@@ -983,5 +1086,4 @@ class MainActivity : AppCompatActivity() {
     }
     private fun requestScreeningRole() { val rm = getSystemService(RoleManager::class.java); if (!rm.isRoleHeld(RoleManager.ROLE_CALL_SCREENING)) role.launch(rm.createRequestRoleIntent(RoleManager.ROLE_CALL_SCREENING)) }
     private fun syncStarredContacts() { val nums = mutableSetOf<String>(); try { contentResolver.query(ContactsContract.CommonDataKinds.Phone.CONTENT_URI, arrayOf(ContactsContract.CommonDataKinds.Phone.NUMBER), "${ContactsContract.Contacts.STARRED}=1", null, null)?.use { while (it.moveToNext()) nums += it.getString(0) } } catch (_: SecurityException) {}; Store(this).setAllowed(nums) }
-    private fun refreshSummary(btn: View) { btn.isEnabled = false; (btn as? TextView)?.text = "Summarizing…"; thread { val s = SummaryWorker.generate(this); runOnUiThread { Store(this).lastSummary = s; render() } } }
 }

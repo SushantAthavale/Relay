@@ -54,6 +54,14 @@ class Store(ctx: Context) {
     var lastSummary: String
         get() = p.getString("lastSummary", "") ?: ""
         set(v) = p.edit().putString("lastSummary", v).apply()
+    var lastSummaryAt: Long
+        get() = p.getLong("lastSummaryAt", 0L)
+        set(v) = p.edit().putLong("lastSummaryAt", v).apply()
+
+    /** 0 = follow system, 1 = light, 2 = dark. */
+    var themeMode: Int
+        get() = p.getInt("themeMode", 0)
+        set(v) = p.edit().putInt("themeMode", v).apply()
 
     /** Auto-reply sent to screened callers. Editable from the Messages tab. */
     var autoReply: String
@@ -150,7 +158,8 @@ class Store(ctx: Context) {
                 enabled = o.optBoolean("enabled", true),
                 auto = o.optBoolean("auto", false),
                 replyMode = o.optString("replyMode", Place.MODE_BOTH)
-                    .takeIf { it in Place.REPLY_MODES } ?: Place.MODE_BOTH
+                    .takeIf { it in Place.REPLY_MODES } ?: Place.MODE_BOTH,
+                customReply = o.optString("customReply", "")
             ))
         }
         return out
@@ -162,7 +171,8 @@ class Store(ctx: Context) {
         for (pl in list) a.put(JSONObject()
             .put("id", pl.id).put("label", pl.label).put("type", pl.type)
             .put("lat", pl.lat).put("lng", pl.lng).put("radius", pl.radius.toDouble())
-            .put("enabled", pl.enabled).put("auto", pl.auto).put("replyMode", pl.replyMode))
+            .put("enabled", pl.enabled).put("auto", pl.auto).put("replyMode", pl.replyMode)
+            .put("customReply", pl.customReply))
         p.edit().putString("places", a.toString()).apply()
     }
 
@@ -275,6 +285,9 @@ class Store(ctx: Context) {
     fun setAllowed(nums: Set<String>) =
         p.edit().putStringSet("allowed", nums.map(::key).toSet()).apply()
 
+    /** Normalized numbers of starred device contacts (always ring through). */
+    fun starredNumbers(): Set<String> = p.getStringSet("allowed", emptySet()) ?: emptySet()
+
     /** Contacts the user picked to always ring through (never screened). */
     @Synchronized
     fun addDirect(number: String, label: String) {
@@ -336,6 +349,17 @@ class Store(ctx: Context) {
 
     fun eventsJson(): String = p.getString("events", "[]")!!
     fun clearEvents() = p.edit().putString("events", "[]").apply()
+
+    /** Events logged since local midnight. */
+    fun eventsTodayJson(): String {
+        val start = Calendar.getInstance().apply {
+            set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0); set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0)
+        }.timeInMillis
+        val a = JSONArray(p.getString("events", "[]"))
+        val out = JSONArray()
+        for (i in 0 until a.length()) { val e = a.getJSONObject(i); if (e.optLong("t") >= start) out.put(e) }
+        return out.toString()
+    }
 
     /** Labeled examples the user has confirmed; fed back to the model as few-shot context. */
     @Synchronized

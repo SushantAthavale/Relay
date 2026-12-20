@@ -34,7 +34,8 @@ class CallScreener : CallScreeningService() {
                 else store.places().firstOrNull { it.enabled && it.id in store.activePlaceIds }
             // Riding always behaves like "both"; at a place, the place's own reply mode wins.
             val mode = if (riding) Place.MODE_BOTH else place?.replyMode ?: Place.MODE_BOTH
-            val msg = if (riding) store.ridingReply else store.autoReply
+            val msg = if (riding) store.ridingReply
+                else place?.customReply?.takeIf { it.isNotBlank() } ?: store.autoReply
             val send = mode != Place.MODE_REPLY
             store.log(number, "screened", text = if (send) msg else "", label = mode)
             if (send) {

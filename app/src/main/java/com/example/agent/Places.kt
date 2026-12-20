@@ -10,7 +10,8 @@ data class Place(
     val radius: Float = DEFAULT_RADIUS,
     val enabled: Boolean = true,
     val auto: Boolean = false,
-    val replyMode: String = MODE_BOTH
+    val replyMode: String = MODE_BOTH,
+    val customReply: String = ""   // per-place auto-reply; blank = use the office message
 ) {
     companion object {
         const val MIN_RADIUS = 50f
