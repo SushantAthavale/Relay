@@ -106,6 +106,32 @@ class Store(ctx: Context) {
         get() = p.getString("ridingReply", DEFAULT_RIDING_REPLY)?.takeIf { it.isNotBlank() } ?: DEFAULT_RIDING_REPLY
         set(v) = p.edit().putString("ridingReply", v).apply()
 
+    /** Language used for the auto-reply SMS: "en", "mr" or "hi". */
+    var replyLanguage: String
+        get() = p.getString("replyLanguage", "en") ?: "en"
+        set(v) = p.edit().putString("replyLanguage", v).apply()
+
+    /** Auto-reply template in a language; English lives in autoReply/ridingReply. */
+    fun replyTemplate(riding: Boolean, lang: String = replyLanguage): String {
+        if (lang == "en") return if (riding) ridingReply else autoReply
+        val key = (if (riding) "ridingReply_" else "autoReply_") + lang
+        val def = when {
+            riding && lang == "mr" -> DEFAULT_RIDING_REPLY_MR
+            riding && lang == "hi" -> DEFAULT_RIDING_REPLY_HI
+            lang == "mr" -> DEFAULT_AUTO_REPLY_MR
+            else -> DEFAULT_AUTO_REPLY_HI
+        }
+        return p.getString(key, def)?.takeIf { it.isNotBlank() } ?: def
+    }
+
+    fun setReplyTemplate(riding: Boolean, lang: String, v: String) {
+        if (lang == "en") {
+            if (riding) ridingReply = v else autoReply = v
+        } else {
+            p.edit().putString((if (riding) "ridingReply_" else "autoReply_") + lang, v).apply()
+        }
+    }
+
     /** Bike-detection confidence threshold (0-100). Tuned by user feedback. */
     var bikeThreshold: Int
         get() = p.getInt("bikeThreshold", 60)
@@ -308,6 +334,15 @@ class Store(ctx: Context) {
         return k in starred || JSONObject(p.getString("direct", "{}") ?: "{}").has(k)
     }
 
+    /** Remember a caller as spam so future calls are dropped silently (no auto-reply). */
+    @Synchronized
+    fun markSpam(n: String) {
+        val spam = p.getStringSet("spam", emptySet()) ?: emptySet()
+        p.edit().putStringSet("spam", (spam + key(n)).toSet()).apply()
+    }
+
+    fun isSpam(n: String): Boolean = key(n) in (p.getStringSet("spam", emptySet()) ?: emptySet())
+
     @Synchronized
     fun log(number: String, type: String, text: String = "", label: String = "") {
         val a = JSONArray(p.getString("events", "[]"))
@@ -441,6 +476,16 @@ class Store(ctx: Context) {
                 "Is there anything important I should pass on? Just reply here."
         const val DEFAULT_RIDING_REPLY =
             "I'm on a bike ride right now and can't talk. I'll get back to you soon."
+        const val DEFAULT_AUTO_REPLY_MR =
+            "नमस्कार, मी सध्या ऑफिसमध्ये आहे आणि कॉल घेऊ शकत नाही. " +
+                "काही महत्त्वाचे असेल तर कृपया येथे उत्तर द्या."
+        const val DEFAULT_AUTO_REPLY_HI =
+            "नमस्ते, मैं इस समय ऑफिस में हूँ और कॉल नहीं ले सकता। " +
+                "कोई ज़रूरी बात हो तो कृपया यहीं जवाब दें।"
+        const val DEFAULT_RIDING_REPLY_MR =
+            "मी सध्या बाईक चालवत आहे आणि बोलू शकत नाही. लवकरच तुमच्याशी संपर्क साधेन."
+        const val DEFAULT_RIDING_REPLY_HI =
+            "मैं अभी बाइक चला रहा हूँ और बात नहीं कर सकता। जल्द ही आपसे संपर्क करूँगा।"
 
         const val VAULT_FILE = "relay_vault"
         const val LEGACY_FILE = "agent"

@@ -47,6 +47,7 @@ object Notifier {
         avatarName: String? = null,
         tabId: Int = R.id.nav_home,
         feedbackText: String? = null,
+        feedbackNumber: String? = null,
         category: String? = null
     ): Int {
         channel(c, channelId)
@@ -79,9 +80,9 @@ object Notifier {
         if (category != null) b.setCategory(category)
         if (avatarName != null) b.setLargeIcon(avatar(avatarName))
         if (feedbackText != null) {
-            b.addAction(0, "Important", action(c, id, feedbackText, "important"))
-            b.addAction(0, "Not important", action(c, id, feedbackText, "routine"))
-            b.addAction(0, "Spam", action(c, id, feedbackText, "spam"))
+            b.addAction(0, "Important", action(c, id, feedbackText, "important", feedbackNumber))
+            b.addAction(0, "Not important", action(c, id, feedbackText, "routine", feedbackNumber))
+            b.addAction(0, "Spam", action(c, id, feedbackText, "spam", feedbackNumber))
         }
         nm.notify(id, b.build())
         return id
@@ -104,9 +105,10 @@ object Notifier {
         return bmp
     }
 
-    private fun action(c: Context, id: Int, text: String, label: String): PendingIntent {
+    private fun action(c: Context, id: Int, text: String, label: String, number: String?): PendingIntent {
         val i = Intent(c, FeedbackReceiver::class.java)
             .putExtra("text", text).putExtra("label", label).putExtra("id", id)
+        if (number != null) i.putExtra("number", number)
         return PendingIntent.getBroadcast(c, id * 31 + label.hashCode(), i,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
     }

@@ -1,6 +1,9 @@
 package com.example.agent
 
 import android.Manifest
+import android.animation.Animator
+import android.animation.AnimatorListenerAdapter
+import android.animation.ValueAnimator
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.ColorStateList
@@ -22,6 +25,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
+import android.view.animation.DecelerateInterpolator
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.ImageButton
@@ -84,6 +88,8 @@ class MapPickerActivity : AppCompatActivity() {
     private var userPicked = false
     private var satellite = false
     private var searchSeq = 0
+    private var mapAnimator: ValueAnimator? = null
+    private var mapAnimSeq = 0
     private val handler = Handler(Looper.getMainLooper())
     private var geocodeSeq = 0
     private var geocodeTask: Runnable? = null
@@ -707,7 +713,7 @@ class MapPickerActivity : AppCompatActivity() {
         useButton.text = "Save zone"
         geocodeTask?.let { handler.removeCallbacks(it) }
         geocodeSeq++
-        addressLabel.text = pl.label
+        setAddressText(pl.label)
         coordLabel.text = String.format(Locale.US, "%.5f, %.5f", pl.lat, pl.lng)
         updateZone()
         refreshSavedZones()
@@ -719,13 +725,13 @@ class MapPickerActivity : AppCompatActivity() {
     private fun scheduleAddress(p: GeoPoint) {
         geocodeTask?.let { handler.removeCallbacks(it) }
         val seq = ++geocodeSeq
-        addressLabel.text = "Finding address…"
+        setAddressText("Finding address…")
         val task = Runnable {
             thread {
                 val name = reverseGeocode(p.latitude, p.longitude)
                 runOnUiThread {
                     if (isFinishing || isDestroyed || seq != geocodeSeq) return@runOnUiThread
-                    addressLabel.text = name ?: "Selected location"
+                    setAddressText(name ?: "Selected location")
                 }
             }
         }
@@ -736,20 +742,75 @@ class MapPickerActivity : AppCompatActivity() {
     private fun searchPlace(query: String) {
         if (query.isBlank()) return
         val seq = ++searchSeq
-        searchProgress.visibility = View.VISIBLE
+        setSearching(true)
         thread {
             val hit = geocodeSearch(query)
             runOnUiThread {
                 if (isFinishing || isDestroyed || seq != searchSeq) return@runOnUiThread
-                searchProgress.visibility = View.GONE
+                setSearching(false, seq)
                 if (hit != null) {
-                    centerOn(hit)
+                    flyTo(hit)
                     hideKeyboard()
                 } else {
                     Toast.makeText(this, "Place not found", Toast.LENGTH_SHORT).show()
                 }
             }
         }
+    }
+
+    private fun setSearching(on: Boolean, seq: Int = searchSeq) {
+        if (!ValueAnimator.areAnimatorsEnabled()) {
+            searchProgress.visibility = if (on) View.VISIBLE else View.GONE
+            return
+        }
+        searchProgress.animate().cancel()
+        if (on) {
+            searchProgress.alpha = 0f
+            searchProgress.visibility = View.VISIBLE
+            searchProgress.animate().alpha(1f).setDuration(150).start()
+        } else {
+            searchProgress.animate().alpha(0f).setDuration(150).withEndAction {
+                if (seq == searchSeq) searchProgress.visibility = View.GONE
+            }.start()
+        }
+    }
+
+    private fun flyTo(p: GeoPoint) {
+        userPicked = true
+        val ctrl = map.controller
+        val from = map.mapCenter
+        val fromZoom = map.zoomLevel
+        if (!ValueAnimator.areAnimatorsEnabled() || from == null) {
+            ctrl.setZoom(17.0)
+            ctrl.setCenter(p)
+            setChosen(p)
+            return
+        }
+        val seq = ++mapAnimSeq
+        mapAnimator?.cancel()
+        mapAnimator = ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = 350
+            interpolator = DecelerateInterpolator()
+            addUpdateListener { a ->
+                val t = a.animatedValue as Float
+                ctrl.setCenter(GeoPoint(from.latitude + (p.latitude - from.latitude) * t, from.longitude + (p.longitude - from.longitude) * t))
+                ctrl.setZoom(fromZoom + (17.0 - fromZoom) * t)
+            }
+            addListener(object : AnimatorListenerAdapter() {
+                override fun onAnimationEnd(a: Animator) { if (seq == mapAnimSeq) setChosen(p) }
+            })
+            start()
+        }
+    }
+
+    private fun setAddressText(s: String) {
+        if (addressLabel.text.toString() == s) return
+        if (!ValueAnimator.areAnimatorsEnabled()) { addressLabel.text = s; return }
+        addressLabel.animate().cancel()
+        addressLabel.animate().alpha(0f).setDuration(100).withEndAction {
+            addressLabel.text = s
+            addressLabel.animate().alpha(1f).setDuration(150).start()
+        }.start()
     }
 
     private fun hideKeyboard() {

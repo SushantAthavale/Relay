@@ -15,6 +15,8 @@ class SmsWork(ctx: Context, params: WorkerParameters) : Worker(ctx, params) {
         val body = inputData.getString("body") ?: return Result.success()
         val c = applicationContext
         val store = Store(c)
+        // Callers the user marked as spam never interrupt again.
+        if (store.isSpam(from)) return Result.success()
         // Cloud backend if configured, otherwise the on-device classifier.
         val label = try {
             ClaudeClient.classify(body, store.examplesJson())
@@ -32,6 +34,7 @@ class SmsWork(ctx: Context, params: WorkerParameters) : Worker(ctx, params) {
             avatarName = name,
             tabId = R.id.nav_messages,
             feedbackText = body,
+            feedbackNumber = from,
             category = NotificationCompat.CATEGORY_MESSAGE
         )
         Vibrate.important(c)

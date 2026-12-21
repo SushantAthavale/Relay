@@ -1,5 +1,6 @@
 package com.example.agent
 
+import android.animation.ValueAnimator
 import android.Manifest
 import android.app.Activity
 import android.app.role.RoleManager
@@ -26,6 +27,7 @@ import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
+import android.view.animation.DecelerateInterpolator
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
@@ -40,6 +42,7 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.app.AppCompatDelegate
 import androidx.appcompat.widget.SwitchCompat
 import androidx.core.content.ContextCompat
+import androidx.core.graphics.ColorUtils
 import com.google.android.gms.location.LocationServices
 import com.google.android.gms.location.Priority
 import com.google.android.material.appbar.MaterialToolbar
@@ -64,6 +67,8 @@ class MainActivity : AppCompatActivity() {
     private lateinit var nav: LinearLayout
     private val navItems = LinkedHashMap<Int, LinearLayout>()
     private var currentTab = R.id.nav_home
+    private var lastRenderedTab = -1
+    private val scrollPositions = HashMap<Int, Int>()
 
     private val perms = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
         bgLocation.launch(Manifest.permission.ACCESS_BACKGROUND_LOCATION)
@@ -193,11 +198,13 @@ class MainActivity : AppCompatActivity() {
         val prefs = getSharedPreferences("relay_intro", MODE_PRIVATE)
         if (prefs.getString("last_intro_date", "") == today) return
 
-        val isDark = (resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK) == android.content.res.Configuration.UI_MODE_NIGHT_YES
-        val rawId = if (isDark) R.raw.intro_white else R.raw.intro_black
+        val bg = c(android.R.attr.colorBackground)
+        // Pick the logo animation by the actual background it sits on, not the system mode,
+        // so a black logo can never land on a dark background (or white on white).
+        val rawId = if (ColorUtils.calculateLuminance(bg) < 0.5) R.raw.intro_white else R.raw.intro_black
 
         val overlay = FrameLayout(this).apply {
-            setBackgroundColor(c(android.R.attr.colorBackground))
+            setBackgroundColor(bg)
             layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
             elevation = 100f
             isClickable = true
@@ -268,6 +275,12 @@ class MainActivity : AppCompatActivity() {
         render()
     }
 
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (!hasFocus) return
+        window.decorView.postDelayed({ if (!isFinishing && !isDestroyed && hasWindowFocus()) checkAndShowIntro() }, 400)
+    }
+
     override fun onPause() {
         runCatching { unregisterReceiver(stateReceiver) }
         super.onPause()
@@ -287,11 +300,18 @@ class MainActivity : AppCompatActivity() {
             else -> "Relay"
         }
         (toolbar.getChildAt(0) as? TextView)?.setTypeface(null, Typeface.BOLD)
+        val tabChanged = currentTab != lastRenderedTab
+        lastRenderedTab = currentTab
         for ((id, item) in navItems) {
             val iv = item.tag as ImageView
             val sel = id == currentTab
             item.background = if (sel) GradientDrawable().apply { cornerRadius = dp(24).toFloat(); setColor(c(M3.attr.colorPrimary)) } else null
             iv.setColorFilter(c(if (sel) M3.attr.colorOnPrimary else M3.attr.colorOnSurfaceVariant))
+            if (sel && tabChanged) {
+                item.scaleX = 0.9f
+                item.scaleY = 0.9f
+                item.animate().scaleX(1f).scaleY(1f).setDuration(180).setInterpolator(DecelerateInterpolator()).start()
+            }
         }
         screen.removeAllViews()
         screen.addView(page { col ->
@@ -303,6 +323,14 @@ class MainActivity : AppCompatActivity() {
                 else -> renderHome(col)
             }
         })
+        (screen.getChildAt(0) as? ScrollView)?.scrollTo(0, scrollPositions[currentTab] ?: 0)
+        if (tabChanged && ValueAnimator.areAnimatorsEnabled()) {
+            screen.getChildAt(0)?.apply {
+                alpha = 0f
+                translationY = dp(12).toFloat()
+                animate().alpha(1f).translationY(0f).setDuration(180).setInterpolator(DecelerateInterpolator()).start()
+            }
+        }
     }
 
     private fun page(block: (LinearLayout) -> Unit): View {
@@ -314,6 +342,9 @@ class MainActivity : AppCompatActivity() {
         return ScrollView(this).apply {
             setBackgroundColor(c(android.R.attr.colorBackground))
             isFillViewport = true
+            isVerticalFadingEdgeEnabled = true
+            setFadingEdgeLength(dp(24))
+            setOnScrollChangeListener(View.OnScrollChangeListener { _, _, y, _, _ -> scrollPositions[currentTab] = y })
             addView(col)
         }
     }
@@ -327,11 +358,33 @@ class MainActivity : AppCompatActivity() {
 
         col.addView(hero {
             addView(row {
-                addView(iconCircle(R.drawable.logo_hero))
+                addView(agentFab(72))
                 addView(textBlock {
                     addView(text("Relay", Style.titleLarge, Color.colorOnPrimary, true))
                     addView(text("Zero-cost call screening", Style.bodyMedium, Color.colorOnPrimary).apply { alpha = 0.7f })
-                })
+                    addView(spacer(10))
+                    addView(row {
+                        when {
+                            store.riding -> {
+                                addView(chip("Riding", M3.attr.colorTertiaryContainer, M3.attr.colorOnTertiaryContainer))
+                                addView(text("Screening calls while you ride", Style.bodySmall, Color.colorOnPrimary).apply { alpha = 0.8f; setPadding(dp(8), 0, 0, 0) })
+                            }
+                            store.atPlace -> {
+                                val here = if (store.locationManual) "" else store.places().firstOrNull { it.id in store.activePlaceIds }?.label.orEmpty()
+                                addView(chip("Active", M3.attr.colorTertiaryContainer, M3.attr.colorOnTertiaryContainer))
+                                addView(text(if (store.locationManual) "Manually marked as at a place" else "Screening calls at ${here.ifBlank { "your place" }}", Style.bodySmall, Color.colorOnPrimary).apply { alpha = 0.8f; setPadding(dp(8), 0, 0, 0) })
+                            }
+                            store.places().any { it.enabled } || store.locationManual -> {
+                                addView(chip("Away", M3.attr.colorSurfaceVariant, M3.attr.colorOnSurfaceVariant))
+                                addView(text("Not at a saved place right now", Style.bodySmall, Color.colorOnPrimary).apply { alpha = 0.8f; setPadding(dp(8), 0, 0, 0) })
+                            }
+                            else -> {
+                                addView(chip("Detecting", M3.attr.colorTertiaryContainer, M3.attr.colorOnTertiaryContainer))
+                                addView(text("Learning your places from location", Style.bodySmall, Color.colorOnPrimary).apply { alpha = 0.8f; setPadding(dp(8), 0, 0, 0) })
+                            }
+                        }
+                    }.apply { gravity = Gravity.CENTER_VERTICAL })
+                }.apply { setPadding(dp(16), 0, 0, 0) })
             }.apply { gravity = Gravity.CENTER_VERTICAL })
             addView(spacer(14))
             val roleOk = runCatching { getSystemService(RoleManager::class.java)?.isRoleHeld(RoleManager.ROLE_CALL_SCREENING) == true }.getOrDefault(false)
@@ -511,23 +564,40 @@ class MainActivity : AppCompatActivity() {
 
     private fun addContact() { pickContact.launch(Intent(Intent.ACTION_PICK, ContactsContract.CommonDataKinds.Phone.CONTENT_URI)) }
 
+    private fun langLabel(code: String) = when (code) { "mr" -> "मराठी"; "hi" -> "हिंदी"; else -> "English" }
+
     private fun renderMessages(col: LinearLayout) {
         val store = Store(this)
+
+        col.addView(section("Reply language"))
+        col.addView(card {
+            addView(text("Auto-replies are sent in the language you pick.", Style.bodyMedium, Color.onSurfaceVariant))
+            addView(spacer(12))
+            addView(row {
+                listOf("en" to "English", "mr" to "मराठी", "hi" to "हिंदी").forEachIndexed { i, (code, label) ->
+                    if (i > 0) addView(gap(8))
+                    addView(btn(label, if (store.replyLanguage == code) BtnKind.filled else BtnKind.tonal) {
+                        Store(this@MainActivity).replyLanguage = code
+                        render()
+                    }, lp(1f))
+                }
+            })
+        })
 
         col.addView(section("Auto-replies"))
         col.addView(card {
             addView(text("At the office", Style.titleMedium, Color.onSurface, true))
             addView(spacer(4))
-            addView(text(store.autoReply, Style.bodyLarge, Color.onSurface))
+            addView(text(store.replyTemplate(false), Style.bodyLarge, Color.onSurface))
             addView(spacer(12))
-            addView(btn("Edit office message", BtnKind.tonal) { editMessage("Office auto-reply", store.autoReply) { Store(this@MainActivity).autoReply = it } })
+            addView(btn("Edit office message", BtnKind.tonal) { editMessage("Office auto-reply (${langLabel(store.replyLanguage)})", store.replyTemplate(false)) { Store(this@MainActivity).setReplyTemplate(false, store.replyLanguage, it) } })
         })
         col.addView(card {
             addView(text("While riding a bike", Style.titleMedium, Color.onSurface, true))
             addView(spacer(4))
-            addView(text(store.ridingReply, Style.bodyLarge, Color.onSurface))
+            addView(text(store.replyTemplate(true), Style.bodyLarge, Color.onSurface))
             addView(spacer(12))
-            addView(btn("Edit riding message", BtnKind.tonal) { editMessage("Riding auto-reply", store.ridingReply) { Store(this@MainActivity).ridingReply = it } })
+            addView(btn("Edit riding message", BtnKind.tonal) { editMessage("Riding auto-reply (${langLabel(store.replyLanguage)})", store.replyTemplate(true)) { Store(this@MainActivity).setReplyTemplate(true, store.replyLanguage, it) } })
         })
 
         for (pl in store.places()) {
@@ -612,7 +682,6 @@ class MainActivity : AppCompatActivity() {
     private fun setRiding(on: Boolean) {
         Store(this).ridingEnabled = on
         if (on) { if (Riding.hasPermission(this)) Riding.register(this) else ridingPerm.launch(Manifest.permission.ACTIVITY_RECOGNITION) } else Riding.unregister(this)
-        render()
     }
 
     private fun correctRide(riding: Boolean) {
@@ -764,7 +833,6 @@ class MainActivity : AppCompatActivity() {
             col.addView(card {
                 addView(switchRow("I'm at a saved place", "Screen calls while this is on", store.manualAtPlace) {
                     store.manualAtPlace = it
-                    render()
                 })
             })
         } else {
@@ -802,7 +870,6 @@ class MainActivity : AppCompatActivity() {
                             store.agentCalls = true
                             requestScreeningRole()
                         }
-                        render()
                     })
                     addView(row {
                         addView(btn("Edit", BtnKind.outlined) { showPlaceEditor(pl, null, null) }, lp(1f))
@@ -958,8 +1025,43 @@ class MainActivity : AppCompatActivity() {
             addView(inner)
         }
     }
-    private fun hero(block: LinearLayout.() -> Unit): MaterialCardView {
-        val inner = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(20), dp(20), dp(20), dp(20)); block() }
+    private fun agentFab(size: Int): View {
+        val tint = c(M3.attr.colorOnPrimary)
+        val eyes = ImageView(this).apply {
+            setImageResource(R.drawable.eyes_white_neutral)
+            setColorFilter(tint)
+        }
+        scheduleBlink(eyes)
+        return FrameLayout(this).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(size), dp(size))
+            addView(ImageView(this@MainActivity).apply {
+                setImageResource(R.drawable.logo_body_white)
+                setColorFilter(tint)
+            }, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+            addView(eyes, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        }
+    }
+
+    private fun scheduleBlink(eyes: ImageView) {
+        if (!ValueAnimator.areAnimatorsEnabled()) return
+        val base = eyes.drawable
+        val blink = object : Runnable {
+            override fun run() {
+                eyes.setImageResource(R.drawable.eyes_white_sleepy)
+                eyes.postDelayed({
+                    eyes.setImageDrawable(base)
+                    eyes.postDelayed(this, (2800..5200).random().toLong())
+                }, 110)
+            }
+        }
+        eyes.postDelayed(blink, (1800..3500).random().toLong())
+        eyes.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+            override fun onViewAttachedToWindow(v: View) {}
+            override fun onViewDetachedFromWindow(v: View) { v.removeCallbacks(blink) }
+        })
+    }
+
+    private fun hero(block: LinearLayout.() -> Unit): MaterialCardView {        val inner = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(20), dp(20), dp(20), dp(20)); block() }
         return MaterialCardView(this).apply {
             radius = dp(24).toFloat()
             cardElevation = 0f
@@ -1000,7 +1102,7 @@ class MainActivity : AppCompatActivity() {
     private fun switchRow(title: String, subtitle: String, checked: Boolean, onChange: (Boolean) -> Unit): View {
         val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(0, dp(8), 0, dp(8)) }
         row.addView(textBlock { addView(text(title, Style.titleMedium, Color.onSurface, true)); addView(text(subtitle, Style.bodySmall, Color.onSurfaceVariant)) }, lp(1f))
-        row.addView(SwitchCompat(this).apply { isChecked = checked; setOnCheckedChangeListener { _, v -> onChange(v) } })
+        row.addView(SwitchCompat(this).apply { isChecked = checked; jumpDrawablesToCurrentState(); setOnCheckedChangeListener { _, v -> onChange(v) } })
         return row
     }
 
