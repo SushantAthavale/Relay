@@ -1,0 +1,56 @@
+package com.example.agent
+
+import android.content.Context
+import android.provider.CallLog
+import android.telecom.Connection
+
+enum class Verdict { REPLY, QUIET_REJECT, SPAM_REJECT }
+
+data class SpamResult(val score: Int, val verdict: Verdict, val reasons: List<String>)
+
+/**
+ * Local spam scoring for unknown callers (works without Google's spam verdict).
+ * Higher score = more likely spam; any hard no-reply signal forces at least QUIET_REJECT.
+ */
+object SpamDetector {
+    fun evaluate(ctx: Context, store: Store, raw: String?, verification: Int): SpamResult {
+        if (raw == null) return SpamResult(100, Verdict.SPAM_REJECT, listOf("hidden number"))
+        val digits = raw.filter { it.isDigit() }
+        val n = if (digits.length > 10) digits.takeLast(10) else digits
+
+        if (store.isSafe(n)) return SpamResult(0, Verdict.REPLY, listOf("marked not spam"))
+        if (store.isBlocked(n)) return SpamResult(100, Verdict.SPAM_REJECT, listOf("on blocklist"))
+        if (ContactNames.nameFor(ctx, raw) != null) return SpamResult(0, Verdict.REPLY, listOf("in contacts"))
+
+        var score = 20
+        val why = mutableListOf("unknown caller")
+        var noReply = false
+        fun add(p: Int, r: String) { score += p; why += r }
+
+        when {
+            n.startsWith("140") -> { add(80, "140 telemarketing series"); noReply = true }
+            n.startsWith("1600") -> { add(60, "1600 service series"); noReply = true }
+            n.length != 10 || n[0] !in '6'..'9' -> { add(30, "not a normal mobile"); noReply = true }
+        }
+        if (verification == Connection.VERIFICATION_STATUS_FAILED) add(40, "caller verification failed")
+        // Count the current call too: 3rd call from the same number / 3rd number in a prefix block.
+        if (n.isNotEmpty() && store.recent(n).size >= 2) add(25, "repeated calls today")
+        if (n.length == 10 && (store.recent(n.take(6)) + n).distinct().size >= 3) add(25, "same-series campaign")
+        if (n.length == 10 && calledBefore(ctx, n)) add(-60, "you called this number before")
+
+        val verdict = when {
+            score >= 70 -> Verdict.SPAM_REJECT
+            noReply || score >= 30 -> Verdict.QUIET_REJECT
+            else -> Verdict.REPLY
+        }
+        return SpamResult(score, verdict, why)
+    }
+
+    private fun calledBefore(ctx: Context, n: String): Boolean = try {
+        ctx.contentResolver.query(
+            CallLog.Calls.CONTENT_URI, arrayOf(CallLog.Calls.NUMBER),
+            "${CallLog.Calls.TYPE} = ? AND ${CallLog.Calls.NUMBER} LIKE ?",
+            arrayOf(CallLog.Calls.OUTGOING_TYPE.toString(), "%$n"), null
+        )?.use { it.moveToFirst() } ?: false
+    } catch (_: Exception) { false }
+}

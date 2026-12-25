@@ -3,6 +3,7 @@ package com.example.agent
 import android.animation.ValueAnimator
 import android.Manifest
 import android.app.Activity
+import android.app.Dialog
 import android.app.role.RoleManager
 import android.content.BroadcastReceiver
 import android.content.Context
@@ -15,6 +16,7 @@ import android.graphics.ImageDecoder
 import android.graphics.Typeface
 import android.graphics.drawable.Animatable2
 import android.graphics.drawable.AnimatedImageDrawable
+import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.location.Location
@@ -23,6 +25,7 @@ import android.os.Bundle
 import android.os.PowerManager
 import android.provider.ContactsContract
 import android.text.InputType
+import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
@@ -43,6 +46,7 @@ import androidx.appcompat.app.AppCompatDelegate
 import androidx.appcompat.widget.SwitchCompat
 import androidx.core.content.ContextCompat
 import androidx.core.graphics.ColorUtils
+import androidx.work.WorkManager
 import com.google.android.gms.location.LocationServices
 import com.google.android.gms.location.Priority
 import com.google.android.material.appbar.MaterialToolbar
@@ -187,9 +191,10 @@ class MainActivity : AppCompatActivity() {
                 marginEnd = dp(16)
             })
         })
-        perms.launch(arrayOf(Manifest.permission.READ_CONTACTS, Manifest.permission.SEND_SMS, Manifest.permission.RECEIVE_SMS, Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.POST_NOTIFICATIONS, Manifest.permission.ACTIVITY_RECOGNITION))
+        perms.launch(arrayOf(Manifest.permission.READ_CONTACTS, Manifest.permission.READ_CALL_LOG, Manifest.permission.SEND_SMS, Manifest.permission.RECEIVE_SMS, Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.POST_NOTIFICATIONS, Manifest.permission.ACTIVITY_RECOGNITION))
         SummaryWorker.schedule(this)
         PlaceSampler.schedule(this)
+        UpdateChecker.schedule(this)
         checkAndShowIntro()
     }
 
@@ -362,28 +367,6 @@ class MainActivity : AppCompatActivity() {
                 addView(textBlock {
                     addView(text("Relay", Style.titleLarge, Color.colorOnPrimary, true))
                     addView(text("Zero-cost call screening", Style.bodyMedium, Color.colorOnPrimary).apply { alpha = 0.7f })
-                    addView(spacer(10))
-                    addView(row {
-                        when {
-                            store.riding -> {
-                                addView(chip("Riding", M3.attr.colorTertiaryContainer, M3.attr.colorOnTertiaryContainer))
-                                addView(text("Screening calls while you ride", Style.bodySmall, Color.colorOnPrimary).apply { alpha = 0.8f; setPadding(dp(8), 0, 0, 0) })
-                            }
-                            store.atPlace -> {
-                                val here = if (store.locationManual) "" else store.places().firstOrNull { it.id in store.activePlaceIds }?.label.orEmpty()
-                                addView(chip("Active", M3.attr.colorTertiaryContainer, M3.attr.colorOnTertiaryContainer))
-                                addView(text(if (store.locationManual) "Manually marked as at a place" else "Screening calls at ${here.ifBlank { "your place" }}", Style.bodySmall, Color.colorOnPrimary).apply { alpha = 0.8f; setPadding(dp(8), 0, 0, 0) })
-                            }
-                            store.places().any { it.enabled } || store.locationManual -> {
-                                addView(chip("Away", M3.attr.colorSurfaceVariant, M3.attr.colorOnSurfaceVariant))
-                                addView(text("Not at a saved place right now", Style.bodySmall, Color.colorOnPrimary).apply { alpha = 0.8f; setPadding(dp(8), 0, 0, 0) })
-                            }
-                            else -> {
-                                addView(chip("Detecting", M3.attr.colorTertiaryContainer, M3.attr.colorOnTertiaryContainer))
-                                addView(text("Learning your places from location", Style.bodySmall, Color.colorOnPrimary).apply { alpha = 0.8f; setPadding(dp(8), 0, 0, 0) })
-                            }
-                        }
-                    }.apply { gravity = Gravity.CENTER_VERTICAL })
                 }.apply { setPadding(dp(16), 0, 0, 0) })
             }.apply { gravity = Gravity.CENTER_VERTICAL })
             addView(spacer(14))
@@ -467,45 +450,56 @@ class MainActivity : AppCompatActivity() {
         }
 
         col.addView(section("Recent activity"))
-        val recent = evs.filter { it.optString("type") == "screened" || it.optString("type") == "reply" }.reversed().take(3)
+        val recent = events().filter {
+            it.optString("type") in listOf("screened", "reply", "spam", "review")
+        }.reversed()
         if (recent.isEmpty()) {
-            col.addView(card { addView(text("No activity yet. Screened calls and replies will appear here.", Style.bodyMedium, Color.onSurfaceVariant)) })
+            col.addView(card { addView(text("No activity yet. Screened calls, spam blocks, reviews and replies will appear here.", Style.bodyMedium, Color.onSurfaceVariant)) })
         } else for (e in recent) {
             val type = e.optString("type")
             val number = e.optString("number", "unknown")
             val name = ContactNames.nameFor(this, number)
-            val t = hhmm(e.optLong("t"))
+            val t = stamp(e.optLong("t"))
             col.addView(card {
                 addView(row {
-                    addView(iconCircle(if (type == "screened") R.drawable.ic_calls else R.drawable.ic_messages))
+                    addView(iconCircle(if (type == "reply") R.drawable.ic_messages else R.drawable.ic_calls))
                     addView(textBlock {
                         addView(text(name ?: number, Style.titleMedium, Color.onSurface, true))
-                        if (type == "screened") {
-                            addView(text("Screened · $t", Style.bodySmall, Color.onSurfaceVariant))
-                        } else {
-                            val body = e.optString("text").replace('\n', ' ')
-                            val preview = if (body.length > 48) body.take(48) + "…" else body
-                            addView(text((if (preview.isBlank()) "Reply" else "“$preview”") + " · $t", Style.bodySmall, Color.onSurfaceVariant))
+                        when (type) {
+                            "screened" -> addView(text("Screened · $t", Style.bodySmall, Color.onSurfaceVariant))
+                            "spam" -> addView(text("Spam blocked · $t", Style.bodySmall, Color.onSurfaceVariant))
+                            "review" -> addView(text("Not texted · $t", Style.bodySmall, Color.onSurfaceVariant))
+                            else -> {
+                                val body = e.optString("text").replace('\n', ' ')
+                                val preview = if (body.length > 48) body.take(48) + "…" else body
+                                addView(text((if (preview.isBlank()) "Reply" else "“$preview”") + " · $t", Style.bodySmall, Color.onSurfaceVariant))
+                            }
                         }
                     })
-                    if (type == "screened") {
-                        val mode = e.optString("label").takeIf { it in Place.REPLY_MODES } ?: Place.MODE_BOTH
-                        if (mode != Place.MODE_REPLY) addView(chip("Messaged", M3.attr.colorTertiaryContainer, M3.attr.colorOnTertiaryContainer))
-                        else addView(chip("Silent", M3.attr.colorSurfaceVariant, M3.attr.colorOnSurfaceVariant))
-                    } else {
-                        val (bg, fg, tag) = when (e.optString("label").lowercase()) {
-                            "important" -> Triple(M3.attr.colorErrorContainer, M3.attr.colorOnErrorContainer, "Important")
-                            "spam" -> Triple(M3.attr.colorSurfaceVariant, M3.attr.colorOnSurfaceVariant, "Spam")
-                            else -> Triple(M3.attr.colorTertiaryContainer, M3.attr.colorOnTertiaryContainer, "Routine")
+                    when (type) {
+                        "screened" -> {
+                            val mode = e.optString("label").takeIf { it in Place.REPLY_MODES } ?: Place.MODE_BOTH
+                            if (mode != Place.MODE_REPLY) addView(chip("Messaged", M3.attr.colorTertiaryContainer, M3.attr.colorOnTertiaryContainer))
+                            else addView(chip("Silent", M3.attr.colorSurfaceVariant, M3.attr.colorOnSurfaceVariant))
                         }
-                        addView(chip(tag, bg, fg))
+                        "spam" -> addView(chip("Spam", M3.attr.colorSurfaceVariant, M3.attr.colorOnSurfaceVariant))
+                        "review" -> addView(chip("Review", M3.attr.colorErrorContainer, M3.attr.colorOnErrorContainer))
+                        else -> {
+                            val (bg, fg, tag) = when (e.optString("label").lowercase()) {
+                                "important" -> Triple(M3.attr.colorErrorContainer, M3.attr.colorOnErrorContainer, "Important")
+                                "delivery" -> Triple(M3.attr.colorSecondaryContainer, M3.attr.colorOnSecondaryContainer, "Delivery")
+                                "spam" -> Triple(M3.attr.colorSurfaceVariant, M3.attr.colorOnSurfaceVariant, "Spam")
+                                else -> Triple(M3.attr.colorTertiaryContainer, M3.attr.colorOnTertiaryContainer, "Routine")
+                            }
+                            addView(chip(tag, bg, fg))
+                        }
                     }
                 }.apply { gravity = Gravity.CENTER_VERTICAL })
             }.apply {
                 isClickable = true
                 isFocusable = true
                 setOnClickListener {
-                    currentTab = if (type == "screened") R.id.nav_calls else R.id.nav_messages
+                    currentTab = if (type == "screened" || type == "spam" || type == "review") R.id.nav_calls else R.id.nav_messages
                     render()
                 }
             })
@@ -540,25 +534,56 @@ class MainActivity : AppCompatActivity() {
         val calls = events().filter { it.optString("type") == "screened" && it.optLong("t") >= todayStart() }.reversed()
         if (calls.isEmpty()) {
             col.addView(card { addView(text("No screened calls yet.", Style.bodyMedium, Color.onSurfaceVariant)) })
-            return
+        } else {
+            col.addView(text("${calls.size} screened call(s) today.", Style.bodyMedium, Color.onSurfaceVariant))
+            for (e in calls) {
+                val number = e.optString("number", "unknown")
+                val name = ContactNames.nameFor(this, number)
+                val mode = e.optString("label").takeIf { it in Place.REPLY_MODES } ?: Place.MODE_BOTH
+                val messaged = mode != Place.MODE_REPLY
+                col.addView(card {
+                    addView(row {
+                        addView(iconCircle(R.drawable.ic_calls))
+                        addView(textBlock {
+                            addView(text(name ?: number, Style.titleMedium, Color.onSurface, true))
+                            addView(text(if (name != null) "$number · Screened · ${hhmm(e.optLong("t"))}" else "Screened · ${hhmm(e.optLong("t"))}", Style.bodySmall, Color.onSurfaceVariant))
+                        })
+                        if (messaged) addView(chip("Messaged", M3.attr.colorTertiaryContainer, M3.attr.colorOnTertiaryContainer))
+                        else addView(chip("Silent", M3.attr.colorSurfaceVariant, M3.attr.colorOnSurfaceVariant))
+                    }.apply { gravity = Gravity.CENTER_VERTICAL })
+                })
+            }
         }
-        col.addView(text("${calls.size} screened call(s) today.", Style.bodyMedium, Color.onSurfaceVariant))
-        for (e in calls) {
-            val number = e.optString("number", "unknown")
-            val name = ContactNames.nameFor(this, number)
-            val mode = e.optString("label").takeIf { it in Place.REPLY_MODES } ?: Place.MODE_BOTH
-            val messaged = mode != Place.MODE_REPLY
-            col.addView(card {
-                addView(row {
-                    addView(iconCircle(R.drawable.ic_calls))
-                    addView(textBlock {
-                        addView(text(name ?: number, Style.titleMedium, Color.onSurface, true))
-                        addView(text(if (name != null) "$number · Screened · ${hhmm(e.optLong("t"))}" else "Screened · ${hhmm(e.optLong("t"))}", Style.bodySmall, Color.onSurfaceVariant))
+
+        val today = events().filter { it.optLong("t") >= todayStart() }
+        val spamCount = today.count { it.optString("type") == "spam" }
+        val reviews = today.filter {
+            it.optString("type") == "review" && !store.isSafe(it.optString("number")) && !store.isBlocked(it.optString("number"))
+        }.reversed()
+        if (spamCount > 0 || reviews.isNotEmpty()) {
+            col.addView(section("Review"))
+            if (spamCount > 0) col.addView(text("$spamCount spam call(s) blocked today with no reply.", Style.bodyMedium, Color.onSurfaceVariant))
+            for (e in reviews) {
+                val number = e.optString("number", "unknown")
+                val name = ContactNames.nameFor(this, number)
+                col.addView(card {
+                    addView(row {
+                        addView(iconCircle(R.drawable.ic_calls))
+                        addView(textBlock {
+                            addView(text(name ?: number, Style.titleMedium, Color.onSurface, true))
+                            addView(text("Not texted · ${hhmm(e.optLong("t"))}", Style.bodySmall, Color.onSurfaceVariant))
+                        })
+                    }.apply { gravity = Gravity.CENTER_VERTICAL })
+                    addView(spacer(8))
+                    addView(text("Why: ${e.optString("label").ifBlank { "unknown caller" }}", Style.bodySmall, Color.onSurfaceVariant))
+                    addView(spacer(12))
+                    addView(row {
+                        addView(btn("Not spam", BtnKind.tonal) { Store(this@MainActivity).markSafe(number); render() }, lp(1f))
+                        addView(gap(8))
+                        addView(btn("Block", BtnKind.outlined) { Store(this@MainActivity).markBlocked(number); render() }, lp(1f))
                     })
-                    if (messaged) addView(chip("Messaged", M3.attr.colorTertiaryContainer, M3.attr.colorOnTertiaryContainer))
-                    else addView(chip("Silent", M3.attr.colorSurfaceVariant, M3.attr.colorOnSurfaceVariant))
-                }.apply { gravity = Gravity.CENTER_VERTICAL })
-            })
+                })
+            }
         }
     }
 
@@ -600,14 +625,17 @@ class MainActivity : AppCompatActivity() {
             addView(btn("Edit riding message", BtnKind.tonal) { editMessage("Riding auto-reply (${langLabel(store.replyLanguage)})", store.replyTemplate(true)) { Store(this@MainActivity).setReplyTemplate(true, store.replyLanguage, it) } })
         })
 
+        // One card per non-office place (office is covered above), no duplicates by label.
+        val seen = HashSet<String>()
         for (pl in store.places()) {
+            if (pl.type == "office" || !seen.add(pl.label.lowercase())) continue
             col.addView(card {
                 addView(text("At ${pl.label}", Style.titleMedium, Color.onSurface, true))
                 addView(spacer(4))
-                addView(text(pl.customReply.ifBlank { store.autoReply }, Style.bodyLarge, Color.onSurface))
+                addView(text(pl.customReply.ifBlank { store.replyTemplate(false) }, Style.bodyLarge, Color.onSurface))
                 addView(spacer(12))
                 addView(btn("Edit ${pl.label} message", BtnKind.tonal) {
-                    editMessage("At ${pl.label}", pl.customReply.ifBlank { store.autoReply }) { v ->
+                    editMessage("At ${pl.label}", pl.customReply.ifBlank { store.replyTemplate(false) }) { v ->
                         Store(this@MainActivity).upsertPlace(pl.copy(customReply = v))
                     }
                 })
@@ -631,7 +659,7 @@ class MainActivity : AppCompatActivity() {
             col.addView(card { addView(text("No messages yet.", Style.bodyMedium, Color.onSurfaceVariant)) })
             return
         }
-        col.addView(text("${msgs.size} message(s) · only important replies notify you", Style.bodyMedium, Color.onSurfaceVariant))
+        col.addView(text("${msgs.size} message(s) · only important and delivery replies notify you", Style.bodyMedium, Color.onSurfaceVariant))
         for (e in msgs) {
             val sent = e.optString("type") == "sent"
             val failed = e.optString("type") == "failed"
@@ -640,6 +668,7 @@ class MainActivity : AppCompatActivity() {
                 failed -> Triple(M3.attr.colorErrorContainer, M3.attr.colorOnErrorContainer, "Not sent")
                 sent -> Triple(M3.attr.colorSecondaryContainer, M3.attr.colorOnSecondaryContainer, "Auto-reply")
                 label == "important" -> Triple(M3.attr.colorErrorContainer, M3.attr.colorOnErrorContainer, "Important")
+                label == "delivery" -> Triple(M3.attr.colorSecondaryContainer, M3.attr.colorOnSecondaryContainer, "Delivery")
                 label == "spam" -> Triple(M3.attr.colorSurfaceVariant, M3.attr.colorOnSurfaceVariant, "Spam")
                 else -> Triple(M3.attr.colorTertiaryContainer, M3.attr.colorOnTertiaryContainer, if (label.isBlank()) "Reply" else label)
             }
@@ -923,7 +952,114 @@ class MainActivity : AppCompatActivity() {
             addView(text("Zero-cost call screening. Replies are classified on-device; an optional self-hosted AI backend can be configured.", Style.bodyMedium, Color.onSurfaceVariant))
             addView(spacer(8))
             addView(text("Map data © OpenStreetMap contributors · osmdroid · Material Components", Style.bodySmall, Color.onSurfaceVariant))
+            addView(spacer(10))
+            addView(text("Tap for logo, version and links", Style.bodySmall, Color.colorTertiary))
+        }.apply { setOnClickListener { showAbout() } })
+
+        col.addView(section("Data"))
+        col.addView(card {
+            addView(text("Reset app", Style.titleMedium, Color.onSurface, true))
+            addView(spacer(4))
+            addView(text("Clears all saved data from this app: places, history, messages, learned examples, blocklist and settings. This cannot be undone.", Style.bodyMedium, Color.onSurfaceVariant))
+            addView(spacer(12))
+            addView(btn("Clear all data", BtnKind.outlined) { confirmReset() })
         })
+    }
+
+    private fun confirmReset() {
+        MaterialAlertDialogBuilder(this)
+            .setTitle("Clear all app data?")
+            .setMessage("This permanently deletes your places, call and message history, replies, learned examples, blocklist and settings. This cannot be undone.")
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Clear all data") { _, _ ->
+                resetAllData()
+                Toast.makeText(this, "All app data cleared", Toast.LENGTH_SHORT).show()
+            }
+            .show()
+    }
+
+    private fun resetAllData() {
+        runCatching { WorkManager.getInstance(this).cancelAllWork() }
+        ContactNames.clearCache()
+        Store.resetAll(this)
+        runCatching { PlaceGeofence.unregisterAll(this) }
+        runCatching { Riding.unregister(this) }
+        recreate()
+    }
+
+    /** Branded About dialog: logo, version, GitHub link and creator. */
+    private fun showAbout() {
+        val pi = runCatching { packageManager.getPackageInfo(packageName, 0) }.getOrNull()
+        val dialog = Dialog(this)
+        dialog.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE)
+
+        fun infoRow(icon: Int, title: String, value: String, onClick: (() -> Unit)? = null): View {
+            val r = row {
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(14), dp(12), dp(14), dp(12))
+            }
+            r.addView(ImageView(this).apply {
+                setImageResource(icon)
+                setColorFilter(c(M3.attr.colorOnSurface))
+                layoutParams = LinearLayout.LayoutParams(dp(22), dp(22))
+            })
+            r.addView(gap(14))
+            r.addView(textBlock {
+                addView(text(title, Style.bodySmall, Color.onSurfaceVariant))
+                addView(text(value, Style.bodyLarge, Color.onSurface))
+            }, lp(1f))
+            if (onClick != null) {
+                r.isClickable = true
+                val tv = TypedValue()
+                theme.resolveAttribute(android.R.attr.selectableItemBackground, tv, true)
+                r.setBackgroundResource(tv.resourceId)
+                r.setOnClickListener { onClick() }
+                r.addView(ImageView(this).apply {
+                    setImageResource(R.drawable.ic_navigation)
+                    setColorFilter(c(M3.attr.colorTertiary))
+                    layoutParams = LinearLayout.LayoutParams(dp(18), dp(18))
+                })
+            }
+            return r
+        }
+
+        val content = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            setPadding(dp(20), dp(28), dp(20), dp(20))
+            background = GradientDrawable().apply {
+                cornerRadius = dp(28).toFloat()
+                setColor(c(M3.attr.colorSurface))
+                setStroke(dp(1), c(M3.attr.colorOutlineVariant))
+            }
+            addView(FrameLayout(this@MainActivity).apply {
+                layoutParams = LinearLayout.LayoutParams(dp(112), dp(112))
+                background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(c(M3.attr.colorPrimary)) }
+                addView(agentFab(88), FrameLayout.LayoutParams(dp(88), dp(88), Gravity.CENTER))
+            })
+            addView(spacer(16))
+            addView(text("Relay", Style.titleLarge, Color.onSurface, true))
+            addView(text("Zero-cost call screening", Style.bodyMedium, Color.onSurfaceVariant))
+            addView(spacer(12))
+            addView(chip("Version ${pi?.versionName.orEmpty()} (${pi?.longVersionCode ?: 0})", M3.attr.colorSecondaryContainer, M3.attr.colorOnSecondaryContainer))
+            addView(spacer(20))
+            addView(infoRow(R.drawable.ic_github, "GitHub", "SushantAthavale/Relay") { openUrl("https://github.com/SushantAthavale/Relay") }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+            addView(infoRow(R.drawable.ic_agent, "Creator", "Sushant Athavale") { openUrl("https://github.com/SushantAthavale") }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+            addView(spacer(20))
+            addView(btn("Done", BtnKind.filled) { dialog.dismiss() }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        }
+        dialog.setContentView(content)
+        dialog.show()
+        dialog.window?.apply {
+            setBackgroundDrawable(ColorDrawable(android.graphics.Color.TRANSPARENT))
+            val w = (resources.displayMetrics.widthPixels - dp(48)).coerceAtMost(dp(420))
+            setLayout(w, ViewGroup.LayoutParams.WRAP_CONTENT)
+            setGravity(Gravity.CENTER)
+        }
+    }
+
+    private fun openUrl(url: String) {
+        runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
     }
 
     private fun setThemeMode(mode: Int) {
@@ -961,6 +1097,11 @@ class MainActivity : AppCompatActivity() {
 
     private fun events(): List<JSONObject> = runCatching { val a = JSONArray(Store(this).eventsJson()); (0 until a.length()).map { a.getJSONObject(it) } }.getOrDefault(emptyList())
     private fun hhmm(t: Long) = if (t <= 0) "" else SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(t))
+    private fun stamp(t: Long): String {
+        if (t <= 0) return ""
+        val f = if (t >= todayStart()) "HH:mm" else "d MMM, HH:mm"
+        return SimpleDateFormat(f, Locale.getDefault()).format(Date(t))
+    }
     private fun todayStart(): Long = Calendar.getInstance().apply {
         set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0); set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0)
     }.timeInMillis

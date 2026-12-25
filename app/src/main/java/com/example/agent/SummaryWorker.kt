@@ -10,6 +10,7 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Typeface
+import android.net.Uri
 import androidx.core.app.NotificationCompat
 import androidx.work.*
 import org.json.JSONArray
@@ -20,6 +21,7 @@ object Notifier {
     const val CH_SCREENED = "screened"
     const val CH_REPLIES = "replies"
     const val CH_SUMMARY = "summary"
+    const val CH_UPDATES = "updates"
     private const val ACCENT = 0xFF3B82F6.toInt()
 
     private fun channel(c: Context, id: String) {
@@ -27,12 +29,33 @@ object Notifier {
         val name = when (id) {
             CH_SCREENED -> "Screened calls"
             CH_REPLIES -> "Replies"
+            CH_UPDATES -> "App updates"
             else -> "Daily summary"
         }
-        nm.createNotificationChannel(NotificationChannel(id, name, NotificationManager.IMPORTANCE_HIGH).apply {
+        val importance = if (id == CH_UPDATES) NotificationManager.IMPORTANCE_DEFAULT else NotificationManager.IMPORTANCE_HIGH
+        nm.createNotificationChannel(NotificationChannel(id, name, importance).apply {
             enableVibration(false)   // we control the pattern ourselves via Vibrate.important()
             lockscreenVisibility = Notification.VISIBILITY_PRIVATE
         })
+    }
+
+    fun postUpdate(c: Context, version: String, url: String) {
+        channel(c, CH_UPDATES)
+        val nm = c.getSystemService(NotificationManager::class.java)
+        val id = (System.currentTimeMillis() and 0x7FFFFFFF).toInt()
+        val open = Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        val content = PendingIntent.getActivity(c, id, open, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        val b = NotificationCompat.Builder(c, CH_UPDATES)
+            .setSmallIcon(R.drawable.ic_agent)
+            .setColor(ACCENT)
+            .setContentTitle("Relay update available")
+            .setContentText("Version $version is available. Tap to view it.")
+            .setContentIntent(content)
+            .setAutoCancel(true)
+            .setShowWhen(true)
+            .setWhen(System.currentTimeMillis())
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+        nm.notify(id, b.build())
     }
 
     /** Posts a notification. If [feedbackText] is set, adds buttons that teach the classifier. */
@@ -48,6 +71,7 @@ object Notifier {
         tabId: Int = R.id.nav_home,
         feedbackText: String? = null,
         feedbackNumber: String? = null,
+        reviewNumber: String? = null,
         category: String? = null
     ): Int {
         channel(c, channelId)
@@ -83,6 +107,10 @@ object Notifier {
             b.addAction(0, "Important", action(c, id, feedbackText, "important", feedbackNumber))
             b.addAction(0, "Not important", action(c, id, feedbackText, "routine", feedbackNumber))
             b.addAction(0, "Spam", action(c, id, feedbackText, "spam", feedbackNumber))
+        }
+        if (reviewNumber != null) {
+            b.addAction(0, "Not spam", action(c, id, "", "not_spam", reviewNumber))
+            b.addAction(0, "Block", action(c, id, "", "block", reviewNumber))
         }
         nm.notify(id, b.build())
         return id
@@ -121,7 +149,8 @@ class SummaryWorker(ctx: Context, params: WorkerParameters) : Worker(ctx, params
         return try {
             val summary = generate(applicationContext)
             Notifier.post(applicationContext, Notifier.CH_SUMMARY, "Today's call summary", summary,
-                smallIcon = R.drawable.ic_agent, tabId = R.id.nav_home, category = NotificationCompat.CATEGORY_STATUS)
+                smallIcon = R.drawable.ic_agent, tabId = R.id.nav_home, category = NotificationCompat.CATEGORY_STATUS,
+                reviewNumber = latestReviewNumber(store))
             Result.success()
         } catch (e: Exception) { Result.retry() }
     }
@@ -140,24 +169,50 @@ class SummaryWorker(ctx: Context, params: WorkerParameters) : Worker(ctx, params
             return text
         }
 
+        private fun latestReviewNumber(store: Store): String? {
+            val a = JSONArray(store.eventsTodayJson())
+            for (i in a.length() - 1 downTo 0) {
+                val e = a.optJSONObject(i) ?: continue
+                if (e.optString("type") == "review") {
+                    val n = e.optString("number")
+                    if (n.isNotBlank() && !store.isSafe(n) && !store.isBlocked(n)) return n
+                }
+            }
+            return null
+        }
+
         /** Free offline digest so the end-of-day summary always works. */
         private fun local(ctx: Context, eventsJson: String): String {
             val a = JSONArray(eventsJson)
-            var screened = 0; var important = 0; var routine = 0; var spam = 0
+            var screened = 0; var important = 0; var routine = 0; var delivery = 0
+            var spamReplies = 0; var spamCalls = 0
             val bullets = StringBuilder()
+            val reviews = StringBuilder()
+            val store = Store(ctx)
             for (i in 0 until a.length()) {
                 val e = a.getJSONObject(i)
+                val who = ContactNames.display(ctx, e.optString("number"))
                 when (e.optString("type")) {
                     "screened" -> screened++
+                    "spam" -> spamCalls++
+                    "review" -> {
+                        val n = e.optString("number")
+                        if (!store.isSafe(n) && !store.isBlocked(n))
+                            reviews.append("\n• $who: ${e.optString("label").ifBlank { "unsure" }}")
+                    }
                     "reply" -> when (e.optString("label")) {
-                        "important" -> { important++; bullets.append("\n• ${ContactNames.display(ctx, e.optString("number"))}: ${e.optString("text")}") }
-                        "spam" -> spam++
+                        "important" -> { important++; bullets.append("\n• $who: ${e.optString("text")}") }
+                        "delivery" -> { delivery++; bullets.append("\n• Delivery — $who: ${e.optString("text")}") }
+                        "spam" -> spamReplies++
                         else -> routine++
                     }
                 }
             }
-            return "Screened $screened call(s) · important $important · routine $routine · spam $spam" +
-                if (bullets.isNotEmpty()) "\n\nImportant:$bullets" else ""
+            var out = "Screened $screened call(s) · important $important · delivery $delivery · " +
+                "routine $routine · spam replies $spamReplies · spam calls blocked $spamCalls"
+            if (bullets.isNotEmpty()) out += "\n\nImportant:$bullets"
+            if (reviews.isNotEmpty()) out += "\n\nReview (rejected, no text):$reviews"
+            return out
         }
 
         /** Schedules a daily summary at 6 PM. */

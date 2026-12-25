@@ -1,13 +1,14 @@
 // Cloudflare Worker — free plan + Workers AI (no paid API). Only secret: APP_TOKEN.
-const LABELS = ["important", "routine", "spam"];
+const LABELS = ["important", "routine", "delivery", "spam"];
 
 const CLASSIFY_SYSTEM = [
   "You are Relay, a call-screening assistant.",
-  "A caller was told \"I'm in the office and can't take calls; is there anything important I should pass on?\" and replied by SMS.",
-  "Classify that reply with exactly ONE word: important, routine, or spam.",
+  "A caller was told the user is busy and asked to share their name and reason for calling, and replied by SMS.",
+  "Classify that reply with exactly ONE word: important, routine, delivery, or spam.",
   "- important: a real person needs a timely reply or action (time-sensitive, urgent, a question only the user can answer, a callback/meeting, someone who matters).",
   "- routine: real but not time-sensitive (small talk, FYI, 'talk later', confirmations).",
-  "- spam: automated/marketing/scam/junk, or requests for money, passwords, or to click suspicious links.",
+  "- delivery: a courier, parcel, food delivery or package at the reception/gate.",
+  "- spam: automated/marketing/scam/junk, or asks for an OTP, money, bank details, passwords, or to click a link.",
   "Rules: output only the one word, with no punctuation or explanation.",
   "If genuinely unsure whether it matters, choose important (never miss something important).",
   "Empty or unintelligible text -> routine.",
@@ -15,10 +16,11 @@ const CLASSIFY_SYSTEM = [
 ].join(" ");
 
 const SUMMARY_SYSTEM = [
-  "You write a brief daily digest of screened phone calls for the user.",
-  "Events: type 'screened' = a call was rejected and the caller texted; type 'reply' = the caller's SMS with a label (important/routine/spam).",
-  "Format: first line with counts (screened, important, routine, spam). Then one bullet per important message: who, what they need, suggested action. Then one short line on routine/spam.",
-  "Be concise, factual, and never invent details.",
+  "You summarize a day of screened phone calls. Event types:",
+  "'screened' = call rejected, caller texted; 'reply' = caller's text with a label;",
+  "'spam' = rejected as spam, no text sent; 'review' = rejected, no text, unsure (label holds the reasons).",
+  "Format: one line of counts; a bullet per important reply (who, what, suggested action);",
+  "spam as a count only; 'review' numbers listed with their reasons so the user can mark them Not spam.",
 ].join(" ");
 
 async function ask(env, model, system, user, maxTokens) {

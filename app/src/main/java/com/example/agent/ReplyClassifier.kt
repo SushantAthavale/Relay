@@ -8,7 +8,7 @@ import org.json.JSONArray
  * fall back to "routine" so only replies that look important interrupt the user.
  */
 object ReplyClassifier {
-    private val LABELS = setOf("important", "routine", "spam")
+    private val LABELS = setOf("important", "routine", "delivery", "spam")
 
     private val URGENT = listOf(
         "urgent", "emergency", "asap", "immediately", "important", "hospital", "accident",
@@ -23,7 +23,14 @@ object ReplyClassifier {
         "click", "subscribe", "promo", "casino", "betting", "redeem", "insurance", "investment",
         "profit", "earn", "cash", "bonus", "emi", "policy", "pre-approved", "gift", "coupon",
         "sale", "congratulations", "congrats", "claim", "selected", "limited time", "act now",
-        "money back", "win", "won"
+        "money back", "win", "won", "otp", "upi", "bank", "account", "password", "pin", "link",
+        "kyc", "refund", "transfer", "verify", "verification", "money", "bank details",
+        "card number", "cvv"
+    )
+    private val DELIVERY = listOf(
+        "courier", "delivery", "deliver", "delivered", "parcel", "package", "food", "shipment",
+        "zomato", "swiggy", "blinkit", "dunzo", "instamart", "bigbasket", "at gate", "at the gate",
+        "reception", "security", "gate"
     )
     private val ROUTINE = listOf(
         "ok", "okay", "thanks", "thank you", "thx", "noted", "fine", "later", "will call",
@@ -38,9 +45,11 @@ object ReplyClassifier {
         val padded = " " + tokens.joinToString(" ") + " "
         val urgent = matches(padded, tokens, URGENT)
         val spam = matches(padded, tokens, SPAM)
+        val delivery = matches(padded, tokens, DELIVERY)
         val routine = matches(padded, tokens, ROUTINE)
         return when {
-            spam > urgent && spam > 0 -> "spam"
+            spam > 0 && spam >= urgent && spam >= delivery -> "spam"
+            delivery > 0 && delivery >= urgent -> "delivery"
             urgent > 0 && urgent >= routine -> "important"
             routine > 0 -> "routine"
             else -> "routine"

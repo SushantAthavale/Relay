@@ -42,10 +42,13 @@ currentEnv = env(async () => ({ response: "" }));
 ok("empty output -> important (fail-safe)", (await (await call("/classify", { text: "x" })).json()).label === "important");
 currentEnv = env(async () => ({ response: "routine" }));
 ok("routine passthrough", (await (await call("/classify", { text: "ok talk later" })).json()).label === "routine");
+currentEnv = env(async () => ({ response: "delivery" }));
+ok("delivery passthrough", (await (await call("/classify", { text: "Courier at gate" })).json()).label === "delivery");
 
-// summary
-currentEnv = env(async () => ({ response: "2 screened, 1 important..." }));
+// summary + prompt covers spam/review
+currentEnv = env(async (model, opts) => { captured = { model, opts }; return { response: "2 screened, 1 important..." }; });
 ok("summary returned", (await (await call("/summary", { events: [{ type: "screened" }] })).json()).summary.length > 0);
+ok("summary prompt covers spam/review", /review/i.test(captured.opts.messages[0].content) && /spam/i.test(captured.opts.messages[0].content));
 
 // truncation
 currentEnv = env(async (model, opts) => { captured = { model, opts }; return { response: "routine" }; });

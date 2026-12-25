@@ -58,6 +58,11 @@ class Store(ctx: Context) {
         get() = p.getLong("lastSummaryAt", 0L)
         set(v) = p.edit().putLong("lastSummaryAt", v).apply()
 
+    /** Version we already told the user about, so each new version alerts once. */
+    var updateNotifiedVersion: String
+        get() = p.getString("updateNotifiedVersion", "") ?: ""
+        set(v) = p.edit().putString("updateNotifiedVersion", v).apply()
+
     /** 0 = follow system, 1 = light, 2 = dark. */
     var themeMode: Int
         get() = p.getInt("themeMode", 0)
@@ -337,11 +342,84 @@ class Store(ctx: Context) {
     /** Remember a caller as spam so future calls are dropped silently (no auto-reply). */
     @Synchronized
     fun markSpam(n: String) {
-        val spam = p.getStringSet("spam", emptySet()) ?: emptySet()
-        p.edit().putStringSet("spam", (spam + key(n)).toSet()).apply()
+        val k = key(n)
+        val spam = (p.getStringSet("spam", emptySet()) ?: emptySet()) + k
+        val safe = (p.getStringSet("safe", emptySet()) ?: emptySet()) - k
+        p.edit().putStringSet("spam", spam).putStringSet("safe", safe).apply()
     }
 
     fun isSpam(n: String): Boolean = key(n) in (p.getStringSet("spam", emptySet()) ?: emptySet())
+
+    fun markBlocked(n: String) = markSpam(n)
+
+    fun isBlocked(n: String): Boolean = isSpam(n)
+
+    /** "Not spam": the caller is trusted and gets the normal auto-reply again. */
+    @Synchronized
+    fun markSafe(n: String) {
+        val k = key(n)
+        val safe = (p.getStringSet("safe", emptySet()) ?: emptySet()) + k
+        val spam = (p.getStringSet("spam", emptySet()) ?: emptySet()) - k
+        p.edit().putStringSet("safe", safe).putStringSet("spam", spam).apply()
+    }
+
+    fun isSafe(n: String): Boolean = key(n) in (p.getStringSet("safe", emptySet()) ?: emptySet())
+
+    /** Numbers (10-digit keys) with call events in the last [hours] whose key starts with [prefix]. */
+    fun recent(prefix: String, hours: Int = 24): List<String> {
+        val a = JSONArray(p.getString("events", "[]"))
+        val cutoff = System.currentTimeMillis() - hours * 3600_000L
+        val out = ArrayList<String>()
+        for (i in 0 until a.length()) {
+            val e = a.optJSONObject(i) ?: continue
+            if (e.optLong("t") <= cutoff) continue
+            if (e.optString("type") !in setOf("screened", "spam", "review")) continue
+            val k = key(e.optString("number"))
+            if (k.isNotEmpty() && (prefix.isEmpty() || k.startsWith(prefix))) out.add(k)
+        }
+        return out
+    }
+
+    /** Auto-reply texts actually sent while screening this caller in the last 24h. */
+    fun callReplyCount(n: String): Int {
+        val a = JSONArray(p.getString("events", "[]"))
+        val cutoff = System.currentTimeMillis() - 24 * 3600_000L
+        val k = key(n)
+        var count = 0
+        for (i in 0 until a.length()) {
+            val e = a.optJSONObject(i) ?: continue
+            if (e.optLong("t") <= cutoff || e.optString("type") != "screened") continue
+            if (e.optString("text").isNotEmpty() && key(e.optString("number")) == k) count++
+        }
+        return count
+    }
+
+    /** True if a thank-you reply was sent to this caller in the last 24h (max one per day). */
+    fun followedUp(n: String): Boolean {
+        val a = JSONArray(p.getString("events", "[]"))
+        val cutoff = System.currentTimeMillis() - 24 * 3600_000L
+        val k = key(n)
+        for (i in 0 until a.length()) {
+            val e = a.optJSONObject(i) ?: continue
+            if (e.optLong("t") > cutoff && e.optString("type") == "followup" &&
+                key(e.optString("number")) == k) return true
+        }
+        return false
+    }
+
+    /** Outgoing auto-texts (call replies + thank-yous) sent in the last hour. */
+    fun autoTextsLastHour(): Int {
+        val a = JSONArray(p.getString("events", "[]"))
+        val cutoff = System.currentTimeMillis() - 3600_000L
+        var count = 0
+        for (i in 0 until a.length()) {
+            val e = a.optJSONObject(i) ?: continue
+            if (e.optLong("t") <= cutoff) continue
+            val t = e.optString("type")
+            if ((t == "screened" && e.optString("text").isNotEmpty()) || t == "followup") count++
+        }
+        return count
+    }
 
     @Synchronized
     fun log(number: String, type: String, text: String = "", label: String = "") {
@@ -465,23 +543,29 @@ class Store(ctx: Context) {
         classifier.train(a)
     }
 
-    private companion object {
+    companion object {
+        /** Clears all saved Relay data and drops the cached prefs handle. */
+        @Synchronized
+        fun resetAll(ctx: Context) {
+            val app = ctx.applicationContext
+            val old = cached
+            cached = null
+            if (old != null) runCatching { old.edit().clear().commit() }
+            runCatching { app.deleteSharedPreferences(VAULT_FILE) }
+            runCatching { app.deleteSharedPreferences(LEGACY_FILE) }
+            runCatching { app.deleteSharedPreferences("relay_intro") }
+        }
+
         const val MAX_EVENTS = 500
         const val MAX_EXAMPLES = 20
         const val MAX_BIKE_EXAMPLES = 50
         const val MAX_LOCATION_SAMPLES = 300
         const val RIDING_STALE_MS = 10 * 60 * 1000L
-        const val DEFAULT_AUTO_REPLY =
-            "Hi, I'm in the office and can't take calls right now. " +
-                "Is there anything important I should pass on? Just reply here."
+        const val DEFAULT_AUTO_REPLY = Replies.FIRST_EN
         const val DEFAULT_RIDING_REPLY =
             "I'm on a bike ride right now and can't talk. I'll get back to you soon."
-        const val DEFAULT_AUTO_REPLY_MR =
-            "नमस्कार, मी सध्या ऑफिसमध्ये आहे आणि कॉल घेऊ शकत नाही. " +
-                "काही महत्त्वाचे असेल तर कृपया येथे उत्तर द्या."
-        const val DEFAULT_AUTO_REPLY_HI =
-            "नमस्ते, मैं इस समय ऑफिस में हूँ और कॉल नहीं ले सकता। " +
-                "कोई ज़रूरी बात हो तो कृपया यहीं जवाब दें।"
+        const val DEFAULT_AUTO_REPLY_MR = Replies.FIRST_MR
+        const val DEFAULT_AUTO_REPLY_HI = Replies.FIRST_HI
         const val DEFAULT_RIDING_REPLY_MR =
             "मी सध्या बाईक चालवत आहे आणि बोलू शकत नाही. लवकरच तुमच्याशी संपर्क साधेन."
         const val DEFAULT_RIDING_REPLY_HI =

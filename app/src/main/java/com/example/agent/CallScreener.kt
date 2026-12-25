@@ -1,54 +1,70 @@
 package com.example.agent
 
+import android.os.Build
 import android.telecom.Call
 import android.telecom.CallScreeningService
+import android.telecom.Connection
 
 class CallScreener : CallScreeningService() {
     override fun onScreenCall(details: Call.Details) {
         val store = Store(this)
-        val number = details.handle?.schemeSpecificPart
-
-        // Screen only when asked, at a saved place or riding, and caller is not allowlisted.
-        // Numbers saved in contacts ring through, and known spam is dropped even outside a zone.
-        // Any failure falls back to letting the call ring normally.
-        val spam = number != null && store.isSpam(number) && !store.isAllowed(number)
+        val raw = details.handle?.schemeSpecificPart
+        val screening = store.agentCalls && (store.atPlace || store.riding)
+        // Known blocklist callers are dropped even outside a zone; otherwise only screen
+        // while at a place / riding. Allowlisted numbers and saved contacts ring through.
+        val blocked = raw != null && store.isBlocked(raw) && !store.isAllowed(raw)
+        val contact = raw != null && ContactNames.nameFor(this, raw) != null
+        // After 2 auto-replies in 24h a persistent caller rings through so a real urgent call
+        // reaches the user (unless the user has blocklisted them).
+        val persistent = raw != null && !store.isBlocked(raw) &&
+            store.callReplyCount(raw) >= Replies.MAX_CALL_REPLIES
         val screen = try {
-            number != null && (spam || (store.agentCalls && (store.atPlace || store.riding))) &&
-                !store.isAllowed(number) && (spam || ContactNames.nameFor(this, number) == null)
-        } catch (e: Exception) {
-            false
-        }
-        if (!screen || number == null) {
+            if (raw == null) screening else !persistent && (blocked || screening) && !store.isAllowed(raw) && (blocked || !contact)
+        } catch (_: Exception) { false }
+        if (!screen) {
             respondToCall(details, CallResponse.Builder().build())
             return
         }
 
         try {
-            // At place / riding + not allowlisted: reject silently.
+            // Reject silently; callers who pass scoring get an auto-reply below.
             respondToCall(details, CallResponse.Builder()
                 .setDisallowCall(true).setRejectCall(true).setSkipNotification(true).build())
         } catch (e: Exception) {
             runCatching { respondToCall(details, CallResponse.Builder().build()) }
             return
         }
+
         try {
-            if (spam) {
-                // Known spam: reject silently and never text them back.
-                store.log(number, "screened", label = "spam")
-                return
-            }
-            val riding = store.riding
-            val place = if (riding || store.locationManual) null
-                else store.places().firstOrNull { it.enabled && it.id in store.activePlaceIds }
-            // Riding always behaves like "both"; at a place, the place's own reply mode wins.
-            val mode = if (riding) Place.MODE_BOTH else place?.replyMode ?: Place.MODE_BOTH
-            val msg = if (riding) store.replyTemplate(true)
-                else place?.customReply?.takeIf { it.isNotBlank() } ?: store.replyTemplate(false)
-            val send = mode != Place.MODE_REPLY
-            store.log(number, "screened", text = if (send) msg else "", label = mode)
-            if (send) {
-                // Fire-and-forget: "sent" is logged by SmsSentReceiver when the radio confirms.
-                Sims.send(this, number, msg, store.simSubId)
+            val verification = if (Build.VERSION.SDK_INT >= 30) details.callerNumberVerificationStatus
+                else Connection.VERIFICATION_STATUS_NOT_VERIFIED
+            val r = SpamDetector.evaluate(this, store, raw, verification)
+            val why = r.reasons.joinToString(", ")
+            when (r.verdict) {
+                Verdict.SPAM_REJECT -> store.log(raw ?: "hidden", "spam", label = why)
+                Verdict.QUIET_REJECT -> store.log(raw ?: "hidden", "review", label = why)
+                Verdict.REPLY -> {
+                    if (raw == null) return
+                    val riding = store.riding
+                    val place = if (riding || store.locationManual) null
+                        else store.places().firstOrNull { it.enabled && it.id in store.activePlaceIds }
+                    // Riding always behaves like "both"; at a place, the place's own reply mode wins.
+                    val mode = if (riding) Place.MODE_BOTH else place?.replyMode ?: Place.MODE_BOTH
+                    val send = mode != Place.MODE_REPLY
+                    val earlier = store.callReplyCount(raw)
+                    val msg = if (!send || store.autoTextsLastHour() >= Replies.HOURLY_TEXT_LIMIT) ""
+                        else when (earlier) {
+                            0 -> if (riding) store.replyTemplate(true)
+                                else place?.customReply?.takeIf { it.isNotBlank() } ?: store.replyTemplate(false)
+                            1 -> Replies.second(store.replyLanguage)
+                            else -> ""
+                        }
+                    store.log(raw, "screened", text = msg, label = mode)
+                    if (msg.isNotEmpty()) {
+                        // Fire-and-forget: "sent" is logged by SmsSentReceiver when the radio confirms.
+                        Sims.send(this, raw, msg, store.simSubId)
+                    }
+                }
             }
         } catch (_: Exception) {
         }
