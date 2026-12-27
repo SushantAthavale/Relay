@@ -45,6 +45,7 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.app.AppCompatDelegate
 import androidx.appcompat.widget.SwitchCompat
 import androidx.core.content.ContextCompat
+import androidx.core.content.res.ResourcesCompat
 import androidx.core.graphics.ColorUtils
 import androidx.work.WorkManager
 import com.google.android.gms.location.LocationServices
@@ -73,6 +74,8 @@ class MainActivity : AppCompatActivity() {
     private var currentTab = R.id.nav_home
     private var lastRenderedTab = -1
     private val scrollPositions = HashMap<Int, Int>()
+    private val expandedMessages = mutableSetOf<String>()
+    private val bowlbyTypeface by lazy { ResourcesCompat.getFont(this, R.font.bowlby_one_sc) ?: Typeface.DEFAULT }
 
     private val perms = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
         bgLocation.launch(Manifest.permission.ACCESS_BACKGROUND_LOCATION)
@@ -130,7 +133,7 @@ class MainActivity : AppCompatActivity() {
         })
         super.onCreate(savedInstanceState)
         // Block screenshots/screen recording/recent-apps thumbnails of call logs and messages.
-        window.setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE)
+        // window.setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE)
         currentTab = savedInstanceState?.getInt("tab", currentTab) ?: intent.getIntExtra("tab", currentTab)
         screen = FrameLayout(this)
         toolbar = MaterialToolbar(this).apply {
@@ -365,7 +368,7 @@ class MainActivity : AppCompatActivity() {
             addView(row {
                 addView(agentFab(72))
                 addView(textBlock {
-                    addView(text("Relay", Style.titleLarge, Color.colorOnPrimary, true))
+                    addView(text("Relay", Style.titleLarge, Color.colorOnPrimary).apply { typeface = bowlbyTypeface })
                     addView(text("Zero-cost call screening", Style.bodyMedium, Color.colorOnPrimary).apply { alpha = 0.7f })
                 }.apply { setPadding(dp(16), 0, 0, 0) })
             }.apply { gravity = Gravity.CENTER_VERTICAL })
@@ -509,7 +512,6 @@ class MainActivity : AppCompatActivity() {
     private fun renderCalls(col: LinearLayout) {
         val store = Store(this)
         col.addView(section("Always receive"))
-        col.addView(text("These contacts ring through normally. Relay ignores them.", Style.bodyMedium, Color.onSurfaceVariant))
 
         val direct = runCatching { JSONObject(store.directJson()) }.getOrDefault(JSONObject())
         val keys = direct.keys().asSequence().toList()
@@ -596,8 +598,6 @@ class MainActivity : AppCompatActivity() {
 
         col.addView(section("Reply language"))
         col.addView(card {
-            addView(text("Auto-replies are sent in the language you pick.", Style.bodyMedium, Color.onSurfaceVariant))
-            addView(spacer(12))
             addView(row {
                 listOf("en" to "English", "mr" to "मराठी", "hi" to "हिंदी").forEachIndexed { i, (code, label) ->
                     if (i > 0) addView(gap(8))
@@ -674,22 +674,34 @@ class MainActivity : AppCompatActivity() {
             }
             val number = e.optString("number", "unknown")
             val name = ContactNames.nameFor(this, number)
+            val key = "${e.optLong("t")}|$number|${e.optString("type")}|${e.optString("text").hashCode()}"
+            val expanded = key in expandedMessages
             col.addView(card {
+                isClickable = true
+                isFocusable = true
                 addView(row {
                     addView(text(name ?: number, Style.titleMedium, Color.onSurface, true), lp(1f))
                     addView(chip(tag, bg, fg))
                 }.apply { gravity = Gravity.CENTER_VERTICAL })
-                addView(spacer(8))
-                addView(text(e.optString("text", ""), Style.bodyLarge, Color.onSurface))
-                addView(spacer(4))
-                addView(text(if (name != null) "$number · ${hhmm(e.optLong("t"))}" else hhmm(e.optLong("t")), Style.bodySmall, Color.onSurfaceVariant))
+                val top = spacer(8)
+                val body = text(e.optString("text", ""), Style.bodyLarge, Color.onSurface)
+                val mid = spacer(4)
+                val meta = text(if (name != null) "$number A� ${hhmm(e.optLong("t"))}" else hhmm(e.optLong("t")), Style.bodySmall, Color.onSurfaceVariant)
+                val detailVis = if (expanded) View.VISIBLE else View.GONE
+                top.visibility = detailVis; body.visibility = detailVis; mid.visibility = detailVis; meta.visibility = detailVis
+                addView(top); addView(body); addView(mid); addView(meta)
+                setOnClickListener {
+                    val show = if (key in expandedMessages) { expandedMessages.remove(key); false } else { expandedMessages.add(key); true }
+                    val v = if (show) View.VISIBLE else View.GONE
+                    top.visibility = v; body.visibility = v; mid.visibility = v; meta.visibility = v
+                }
             })
         }
     }
 
     private fun editMessage(title: String, current: String, onSave: (String) -> Unit) {
         val input = TextInputEditText(this).apply { setText(current); minLines = 4; gravity = Gravity.TOP or Gravity.START; inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE }
-        val layout = TextInputLayout(this).apply { hint = "Message"; addView(input) }
+        val layout = TextInputLayout(this).apply { addView(input) }
         val box = FrameLayout(this).apply { setPadding(dp(24), dp(8), dp(24), 0); addView(layout) }
         MaterialAlertDialogBuilder(this).setTitle(title).setView(box).setPositiveButton("Save") { _, _ -> onSave(input.text?.toString()?.trim().orEmpty()); render() }.setNegativeButton("Cancel", null).show()
     }
@@ -908,14 +920,11 @@ class MainActivity : AppCompatActivity() {
                 })
             }
             col.addView(btn("Add place on map", BtnKind.outlined) { pickPlaceOnMap(null, null, null) })
-            col.addView(text("Auto places refine themselves from your samples until you edit them. Map data © OpenStreetMap contributors.", Style.bodySmall, Color.onSurfaceVariant).apply { setPadding(0, dp(10), 0, 0) })
         }
 
         col.addView(section("Appearance"))
         col.addView(card {
             addView(text("Theme", Style.titleMedium, Color.onSurface, true))
-            addView(spacer(4))
-            addView(text("System follows your device's dark theme.", Style.bodyMedium, Color.onSurfaceVariant))
             addView(spacer(12))
             val mode = store.themeMode
             addView(row {
@@ -946,14 +955,10 @@ class MainActivity : AppCompatActivity() {
         col.addView(section("About"))
         val pi = runCatching { packageManager.getPackageInfo(packageName, 0) }.getOrNull()
         col.addView(card {
-            addView(text("Relay", Style.titleMedium, Color.onSurface, true))
+            addView(text("Relay", Style.titleMedium, Color.onSurface).apply { typeface = bowlbyTypeface })
             addView(text("Version ${pi?.versionName.orEmpty()} (${pi?.longVersionCode ?: 0})", Style.bodySmall, Color.onSurfaceVariant))
             addView(spacer(8))
-            addView(text("Zero-cost call screening. Replies are classified on-device; an optional self-hosted AI backend can be configured.", Style.bodyMedium, Color.onSurfaceVariant))
-            addView(spacer(8))
-            addView(text("Map data © OpenStreetMap contributors · osmdroid · Material Components", Style.bodySmall, Color.onSurfaceVariant))
-            addView(spacer(10))
-            addView(text("Tap for logo, version and links", Style.bodySmall, Color.colorTertiary))
+            addView(text("Zero-cost call screening. Replies are classified and learned fully on-device, with no cloud backend.", Style.bodyMedium, Color.onSurfaceVariant))
         }.apply { setOnClickListener { showAbout() } })
 
         col.addView(section("Data"))
@@ -1238,7 +1243,7 @@ class MainActivity : AppCompatActivity() {
             BtnKind.text -> { backgroundTintList = ColorStateList.valueOf(android.graphics.Color.TRANSPARENT); setTextColor(c(M3.attr.colorOnSurface)); elevation = 0f; minWidth = 0; setInsetTop(0); setInsetBottom(0); setPadding(dp(8), dp(8), dp(8), dp(8)) }
         }
         setOnClickListener { onClick(this) }
-        layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(8) }
+        layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(if (kind == BtnKind.text) 0 else 8) }
     }
     private fun switchRow(title: String, subtitle: String, checked: Boolean, onChange: (Boolean) -> Unit): View {
         val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(0, dp(8), 0, dp(8)) }

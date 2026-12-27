@@ -3,7 +3,7 @@ package com.example.agent
 import org.json.JSONArray
 
 /**
- * On-device reply classifier used when the cloud backend isn't configured.
+ * On-device reply classifier, fully offline.
  * Blends user-taught examples with urgency / spam / routine cues. Unknown texts
  * fall back to "routine" so only replies that look important interrupt the user.
  */

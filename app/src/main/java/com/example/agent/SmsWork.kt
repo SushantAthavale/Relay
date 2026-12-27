@@ -17,12 +17,8 @@ class SmsWork(ctx: Context, params: WorkerParameters) : Worker(ctx, params) {
         val store = Store(c)
         // Callers the user blocked never interrupt again.
         if (store.isBlocked(from)) return Result.success()
-        // Cloud backend if configured, otherwise the on-device classifier.
-        val label = try {
-            ClaudeClient.classify(body, store.examplesJson())
-        } catch (e: Exception) {
-            ReplyClassifier.classify(body, store.examplesJson())
-        }
+        // Classified locally using user-taught examples and built-in cues.
+        val label = ReplyClassifier.classify(body, store.examplesJson())
         store.log(from, "reply", body, label)
         // A spam reply blocklists the caller: no thank-you, no alert, no future texts.
         if (label == "spam") {

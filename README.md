@@ -31,7 +31,7 @@
   &nbsp;·&nbsp;
   <a href="#getting-started">Getting started</a>
   &nbsp;·&nbsp;
-  <a href="#optional-ai-backend">AI backend</a>
+  <a href="#on-device-learning-and-security">On-device security</a>
 </p>
 
 ---
@@ -40,7 +40,7 @@
 
 Relay is an Android call-screening assistant built for people who do not want to be disturbed at the office, at home, in class — or on a bike ride — while still staying reachable for things that genuinely need an answer.
 
-When a non-allowlisted call arrives, Relay rejects it silently and sends your auto-reply by SMS. When the caller texts back, Relay reads the message, classifies it as **important**, **routine**, or **spam**, and notifies you only for the important ones. Everything runs locally and free of cost: places, templates, learned examples and logs are stored on the device, and the optional AI backend runs on Cloudflare Workers' free tier with no API keys or billing.
+When a non-allowlisted call arrives, Relay rejects it silently and sends your auto-reply by SMS. When the caller texts back, Relay reads the message, classifies it as **important**, **routine**, or **spam**, and notifies you only for the important ones. Everything runs locally and free of cost: places, templates, learned examples and logs stay on the installed device, and classification and learning never leave the phone.
 
 ---
 
@@ -52,12 +52,12 @@ When a non-allowlisted call arrives, Relay rejects it silently and sends your au
 - **Smart reply triage** — Caller replies are labelled `important`, `routine` or `spam`. Only important replies notify you; the rest stay quietly in the Messages tab with their label.
 - **Learns from you** — An on-device classifier combines cue phrases with examples you teach it through the notification actions (**Important / Not important / Spam**) and the Agent tab.
 - **Ride detection** — Activity Recognition and an on-device logistic regression model detect cycling. Ride mode screens calls with its own auto-reply template and can be corrected with **I'm riding / Not riding**.
-- **Daily digest** — A 6 PM summary of the day's screened calls and important replies, written by the AI backend when available and with a reliable offline fallback.
+- **Daily digest** — A 6 PM summary of the day's screened calls and important replies, generated locally on-device.
 - **Always receive** — Pick contacts from your phone book whose calls always ring through.
 - **Dual-SIM aware** — Choose the SIM used for replies. Failed sends are retried on the other active SIM and the radio result is logged.
 - **Emoji-safe SMS** — Auto-replies use multipart SMS with delivery tracking so emoji and long messages are sent correctly.
 - **Auto place learning** — An optional 30-minute location sampler learns Home, Office and College from time-of-day clusters. Places you edit manually are never overwritten.
-- **Private by default** — Encrypted preferences, no telemetry, no cleartext traffic, backups disabled.
+- **Private by default** — Hardware-backed encrypted preferences (StrongBox when available), no cloud API, no telemetry, no cleartext traffic, backups disabled.
 
 ---
 
@@ -90,8 +90,7 @@ Incoming call
 Caller replies by SMS
    │
    ├─ SmsReceiver ─► SmsWork
-   │     ├─ ClaudeClient (optional Workers AI)  ─┐
-   │     └─ ReplyClassifier (on-device fallback) ─┴─► important | routine | spam
+   │     └─ ReplyClassifier (on-device, user-taught) ─► important | routine | spam
    │
    ├─ important and alerts enabled ─► notification + haptic
    │                                   actions: Important / Not important / Spam
@@ -99,7 +98,7 @@ Caller replies by SMS
    │
 6 PM
    │
-   └─ SummaryWorker (WorkManager) ─► AI summary or local digest ─► Home tab
+   └─ SummaryWorker (WorkManager) ─► local digest ─► Home tab
 ```
 
 ---
@@ -129,9 +128,9 @@ Routine and spam replies never notify in any mode. They are always recorded in t
 | Maps | osmdroid 6.1.18, OpenStreetMap tiles, optional satellite layer, Nominatim search |
 | Location | Google Play Services Location 21.3.0, Android geofencing |
 | Background work | WorkManager 2.9.1 |
-| Storage | EncryptedSharedPreferences (Jetpack Security) |
+| Storage | EncryptedSharedPreferences with hardware-backed Android Keystore master key (StrongBox when available) |
 | On-device AI | Cue-phrase + example-based reply classifier, logistic regression ride detection |
-| Optional cloud AI | Cloudflare Workers + Workers AI (`@cf/meta/llama-3-8b-instruct`) |
+| Device binding | Keys stay in the installed device's keystore; no cloud backend |
 | Release build | R8 minify + resource shrinking, APK Signature Schemes v1 + v2 + v3 (+ v4 idsig) |
 
 ---
@@ -189,30 +188,13 @@ See `keystore.properties.example` for reference. If the file is missing, the rel
 
 ---
 
-## Optional AI backend
+## On-device learning and security
 
-Relay works fully offline. The optional Cloudflare Worker improves reply classification and writes the daily summary using Workers AI, which includes a free daily allocation.
+Relay is fully local and works without any cloud backend. Reply classification and the daily digest run only on the phone.
 
-```powershell
-cd backend
-npx wrangler login
-npx wrangler deploy
-npx wrangler secret put APP_TOKEN
-```
-
-Set `BASE_URL` and `APP_TOKEN` in `app/src/main/java/com/example/agent/ClaudeClient.kt` to match, then rebuild. The app calls:
-
-- `POST /classify` with `{ text, examples }` → `{ label }`
-- `POST /summary` with `{ events }` → `{ summary }`
-
-Requests use `Authorization: Bearer <APP_TOKEN>` over HTTPS. If the backend is unreachable, misconfigured or returns an unusable response, Relay falls back to the on-device classifier and a local digest. SMS text is treated as untrusted data in the prompts; instructions inside messages are never followed.
-
-Backend tests run without deploying:
-
-```powershell
-cd backend
-node test.mjs
-```
+- **Self-learning classifier** — Notification actions (**Important / Not important / Spam**) save labeled examples on-device; `ReplyClassifier` uses them immediately alongside built-in urgency, delivery and spam cues.
+- **Device-bound encryption** — The vault is encrypted with an Android Keystore master key. Relay requests **StrongBox** hardware backing and falls back to the device's standard hardware-backed keystore when StrongBox is unavailable, so data cannot be decrypted on another device.
+- **No cloud API** — The agent has no backend client and sends no SMS text or call logs to a server.
 
 ---
 
@@ -228,20 +210,19 @@ node test.mjs
 | `VIBRATE` | Distinctive short-short-long haptic on important replies |
 | `ACTIVITY_RECOGNITION` | Ride detection |
 | `RECEIVE_BOOT_COMPLETED` | Re-register geofences and activity updates after reboot |
-| `INTERNET`, `ACCESS_NETWORK_STATE` | Optional backend, map tiles and address search |
+| `INTERNET`, `ACCESS_NETWORK_STATE` | Update checks, map tiles and address search |
 | `WAKE_LOCK`, `FOREGROUND_SERVICE` | Added transitively by WorkManager and location |
 
 ---
 
 ## Privacy and security
 
-- **Local-first** — Places, logs, learned examples, location samples and reply history live in `EncryptedSharedPreferences`.
+- **Local-first** — Places, logs, learned examples, location samples and reply history live in `EncryptedSharedPreferences` encrypted with a hardware-backed master key.
 - **No telemetry** — No analytics, crash-reporting or advertising SDKs.
-- **Optional cloud** — Nothing leaves the device unless you configure your own backend URL and token. Only then are reply text and summary events sent, over HTTPS with bearer-token authentication.
+- **No cloud processing** — Reply text, SMS content, call logs and summaries are never sent to a server. Network access is used only for update checks, map tiles and address search.
 - **Network hardening** — Cleartext HTTP is disabled and only system CA certificates are trusted.
 - **Backup protection** — `allowBackup=false`, `fullBackupContent=false` and Android 12+ `dataExtractionRules` exclude cloud backup and device-to-device transfer.
 - **Release hardening** — Non-debuggable, R8 minification and resource shrinking, 4096-bit RSA release key, signatures across v1/v2/v3 (+ v4 idsig), zipaligned for 4 KB and 16 KB pages.
-- **Prompt-injection aware** — Backend prompts explicitly treat SMS content as untrusted data.
 
 ---
 
@@ -259,7 +240,6 @@ app/src/main/java/com/example/agent/
 ├── CallScreener.kt        # CallScreeningService: reject + reply mode + logging
 ├── SmsWork.kt             # Background worker: classify replies, notify if important
 ├── ReplyClassifier.kt     # On-device important / routine / spam classifier
-├── ClaudeClient.kt        # Optional HTTPS backend client
 ├── SmsReceiver.kt         # Incoming SMS receiver
 ├── Sims.kt                # SIM selection and multipart SMS sending
 ├── SmsSentReceiver.kt     # Radio results and retry on the other SIM
@@ -273,10 +253,6 @@ app/src/main/java/com/example/agent/
 ├── SummaryWorker.kt       # Daily digest, notifications, channels
 ├── Vibrate.kt             # Important-reply haptic pattern
 └── BootReceiver.kt        # Re-arms geofences and riding after reboot
-backend/
-├── worker.js              # Cloudflare Worker: /classify and /summary
-├── wrangler.toml          # Workers AI binding
-└── test.mjs               # Zero-dependency mocked-AI tests
 ```
 
 </details>
@@ -294,4 +270,4 @@ backend/
 
 ---
 
-<p align="center"><sub>Built with Kotlin, Material 3, OpenStreetMap and Cloudflare Workers AI — designed to cost nothing to run.</sub></p>
+<p align="center"><sub>Built with Kotlin, Material 3 and OpenStreetMap — designed to cost nothing to run.</sub></p>

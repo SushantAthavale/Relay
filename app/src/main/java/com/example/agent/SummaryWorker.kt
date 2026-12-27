@@ -156,14 +156,11 @@ class SummaryWorker(ctx: Context, params: WorkerParameters) : Worker(ctx, params
     }
 
     companion object {
-        /** Builds the detailed summary (LLM if reachable, otherwise a local digest). Stores it in-app. */
+        /** Builds the digest locally from today's events. Stores it in-app. */
         fun generate(ctx: Context): String {
             val store = Store(ctx)
             val events = store.eventsTodayJson()
-            val text = if (events == "[]") "No screened calls today."
-                else try {
-                    ClaudeClient.summarize(events).ifBlank { local(ctx, events) }
-                } catch (e: Exception) { local(ctx, events) }
+            val text = if (events == "[]") "No screened calls today." else local(ctx, events)
             store.lastSummary = text
             store.lastSummaryAt = System.currentTimeMillis()
             return text
