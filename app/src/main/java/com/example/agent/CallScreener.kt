@@ -21,8 +21,11 @@ class CallScreener : CallScreeningService() {
         val screen = try {
             if (raw == null) screening else !persistent && (blocked || screening) && !store.isAllowed(raw) && (blocked || !contact)
         } catch (_: Exception) { false }
+        AgentEyes.set(this, if (screen) AgentEyes.State.ANALYZING else AgentEyes.State.INCOMING_CALL)
         if (!screen) {
             respondToCall(details, CallResponse.Builder().build())
+            // Trusted or allowlisted callers make the agent happy; everyone else just rings.
+            AgentEyes.set(this, if (raw != null && (store.isAllowed(raw) || contact)) AgentEyes.State.TRUSTED else AgentEyes.State.IDLE)
             return
         }
 
@@ -41,10 +44,18 @@ class CallScreener : CallScreeningService() {
             val r = SpamDetector.evaluate(this, store, raw, verification)
             val why = r.reasons.joinToString(", ")
             when (r.verdict) {
-                Verdict.SPAM_REJECT -> store.log(raw ?: "hidden", "spam", label = why)
-                Verdict.QUIET_REJECT -> store.log(raw ?: "hidden", "review", label = why)
+                Verdict.SPAM_REJECT -> {
+                    AgentEyes.set(this, AgentEyes.State.SPAM)
+                    if (raw != null) store.markBlocked(raw)
+                    store.log(raw ?: "hidden", "spam", label = why)
+                }
+                Verdict.QUIET_REJECT -> {
+                    AgentEyes.set(this, if (r.score < 50) AgentEyes.State.LOW_CONFIDENCE else AgentEyes.State.CHECKING)
+                    store.log(raw ?: "hidden", "review", label = why)
+                }
                 Verdict.REPLY -> {
                     if (raw == null) return
+                    AgentEyes.set(this, AgentEyes.State.BLOCKED)
                     val riding = store.riding
                     val place = if (riding || store.locationManual) null
                         else store.places().firstOrNull { it.enabled && it.id in store.activePlaceIds }

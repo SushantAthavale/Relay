@@ -126,6 +126,7 @@ object LocationTracker {
             store.lastLocAcc = acc.toFloat()
             store.lastLocAt = System.currentTimeMillis()
         }
+        RideLearner.onLocationFix(ctx, loc, acc)
         var changed = false
         if (!store.locationManual && acc <= MAX_ACCURACY_M) {
             val prev = store.activePlaceIds

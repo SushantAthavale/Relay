@@ -14,6 +14,14 @@ import kotlin.math.floor
 class Store(ctx: Context) {
     private val p = prefs(ctx.applicationContext)
 
+    /** Raw encrypted preferences, used by RideLearner for its own keys. */
+    fun rawPrefs(): SharedPreferences = p
+
+    /** Name the user wants to be called by on the Home screen. */
+    var userName: String
+        get() = p.getString("userName", "") ?: ""
+        set(v) = p.edit().putString("userName", v).apply()
+
     /** Ids of enabled places the user is currently inside (updated by geofence events). */
     var activePlaceIds: Set<String>
         get() = p.getStringSet("activePlaces", emptySet()) ?: emptySet()
@@ -86,6 +94,11 @@ class Store(ctx: Context) {
             return System.currentTimeMillis() - p.getLong("ridingAt", 0L) <= RIDING_STALE_MS
         }
         set(v) = p.edit().putBoolean("riding", v).putLong("ridingAt", System.currentTimeMillis()).apply()
+
+    /** While now is before this time, a manual riding correction is held. */
+    var ridingManualUntil: Long
+        get() = p.getLong("ridingManualUntil", 0L)
+        set(v) = p.edit().putLong("ridingManualUntil", v).apply()
 
     /** Latest live location fix (for the Live location card and Maps button). */
     var lastLocLat: Float
@@ -543,6 +556,58 @@ class Store(ctx: Context) {
         classifier.train(a)
     }
 
+    /** Serializes vault prefs to a user-saved JSON document. */
+    fun exportBackupJson(): String {
+        val entries = JSONObject()
+        for ((k, v) in p.all) {
+            if (k == "_vault") continue
+            val o = JSONObject()
+            when (v) {
+                is String -> { o.put("t", "s"); o.put("v", v) }
+                is Boolean -> { o.put("t", "b"); o.put("v", v) }
+                is Int -> { o.put("t", "i"); o.put("v", v) }
+                is Long -> { o.put("t", "l"); o.put("v", v) }
+                is Float -> { o.put("t", "f"); o.put("v", v.toDouble()) }
+                is Set<*> -> { o.put("t", "ss"); o.put("v", JSONArray(v.mapNotNull { it as? String })) }
+                else -> continue
+            }
+            entries.put(k, o)
+        }
+        return JSONObject().put("app", "Relay").put("version", 1).put("entries", entries).toString()
+    }
+
+    /** Replaces vault prefs from a backup produced by [exportBackupJson]. */
+    fun restoreBackupJson(text: String) {
+        val root = JSONObject(text)
+        if (root.optString("app") != "Relay" || root.optInt("version", 0) != 1) {
+            throw IllegalArgumentException("Not a Relay backup")
+        }
+        val entries = root.optJSONObject("entries") ?: root.optJSONObject("prefs") ?: throw IllegalArgumentException("No data in backup")
+        val ed = p.edit().clear()
+        val keys = entries.keys()
+        while (keys.hasNext()) {
+            val k = keys.next()
+            if (k == "_vault") continue
+            val o = entries.getJSONObject(k)
+            val v = o.opt("v")
+            when (o.optString("t")) {
+                "s" -> ed.putString(k, v as? String ?: "")
+                "b" -> ed.putBoolean(k, v as? Boolean ?: false)
+                "i" -> ed.putInt(k, (v as? Number)?.toInt() ?: 0)
+                "l" -> ed.putLong(k, (v as? Number)?.toLong() ?: 0L)
+                "f" -> ed.putFloat(k, (v as? Number)?.toFloat() ?: 0f)
+                "ss", "set" -> {
+                    val a = v as? JSONArray ?: JSONArray()
+                    val set = HashSet<String>()
+                    for (i in 0 until a.length()) set.add(a.optString(i))
+                    ed.putStringSet(k, set)
+                }
+            }
+        }
+        ed.putBoolean("_vault", true)
+        if (!ed.commit()) throw IllegalStateException("Could not write backup")
+    }
+
     companion object {
         /** Clears all saved Relay data and drops the cached prefs handle. */
         @Synchronized
@@ -561,6 +626,8 @@ class Store(ctx: Context) {
         const val MAX_BIKE_EXAMPLES = 50
         const val MAX_LOCATION_SAMPLES = 300
         const val RIDING_STALE_MS = 10 * 60 * 1000L
+        const val RIDING_MANUAL_HOLD_MS = 30 * 60 * 1000L
+        const val MIN_PLACE_SEPARATION_M = 140.0
         const val DEFAULT_AUTO_REPLY = Replies.FIRST_EN
         const val DEFAULT_RIDING_REPLY =
             "I'm on a bike ride right now and can't talk. I'll get back to you soon."

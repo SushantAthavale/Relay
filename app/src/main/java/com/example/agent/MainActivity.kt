@@ -64,6 +64,7 @@ import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
 import java.util.Locale
+import kotlin.math.roundToInt
 import com.google.android.material.R as M3
 
 class MainActivity : AppCompatActivity() {
@@ -76,6 +77,10 @@ class MainActivity : AppCompatActivity() {
     private val scrollPositions = HashMap<Int, Int>()
     private val expandedMessages = mutableSetOf<String>()
     private val bowlbyTypeface by lazy { ResourcesCompat.getFont(this, R.font.bowlby_one_sc) ?: Typeface.DEFAULT }
+    private val montserratBold by lazy {
+        ResourcesCompat.getFont(this, R.font.montserrat_bold) ?: Typeface.create("sans-serif-medium", Typeface.BOLD)
+    }
+    private var pendingRideMode: String? = null
 
     private val perms = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
         bgLocation.launch(Manifest.permission.ACCESS_BACKGROUND_LOCATION)
@@ -105,6 +110,30 @@ class MainActivity : AppCompatActivity() {
         render()
     }
     private var pendingPlaceId: String? = null
+    private val backupCreate = registerForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+        if (uri == null) return@registerForActivityResult
+        val ok = runCatching {
+            contentResolver.openOutputStream(uri)?.use { it.write(Store(this).exportBackupJson().toByteArray(Charsets.UTF_8)) }
+                ?: error("Cannot write file")
+        }.isSuccess
+        AgentEyes.set(this, if (ok) AgentEyes.State.CONFIRM else AgentEyes.State.LOW_CONFIDENCE)
+        Toast.makeText(this, if (ok) "Backup saved" else "Backup failed", Toast.LENGTH_SHORT).show()
+    }
+    private val backupOpen = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri == null) return@registerForActivityResult
+        val res = runCatching {
+            val text = contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() } ?: error("Cannot read file")
+            Store(this).restoreBackupJson(text)
+        }
+        if (res.isSuccess) {
+            AgentEyes.set(this, AgentEyes.State.CONFIRM)
+            setThemeMode(Store(this).themeMode)
+            Toast.makeText(this, "Backup restored", Toast.LENGTH_SHORT).show()
+        } else {
+            AgentEyes.set(this, AgentEyes.State.LOW_CONFIDENCE)
+            Toast.makeText(this, "Restore failed: ${res.exceptionOrNull()?.message ?: "invalid backup"}", Toast.LENGTH_SHORT).show()
+        }
+    }
     private val mapPicker = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { res ->
         val pid = res.data?.getStringExtra("placeId") ?: pendingPlaceId
         pendingPlaceId = null
@@ -204,7 +233,7 @@ class MainActivity : AppCompatActivity() {
     private fun checkAndShowIntro() {
         val today = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
         val prefs = getSharedPreferences("relay_intro", MODE_PRIVATE)
-        if (prefs.getString("last_intro_date", "") == today) return
+        if (prefs.getString("last_intro_date", "") == today) { promptForNameIfNeeded(); return }
 
         val bg = c(android.R.attr.colorBackground)
         // Pick the logo animation by the actual background it sits on, not the system mode,
@@ -255,6 +284,7 @@ class MainActivity : AppCompatActivity() {
         prefs.edit().putString("last_intro_date", today).apply()
         val root = findViewById<ViewGroup>(android.R.id.content)
         root.removeView(overlay)
+        promptForNameIfNeeded()
     }
 
     private val stateReceiver = object : BroadcastReceiver() {
@@ -300,14 +330,20 @@ class MainActivity : AppCompatActivity() {
     // ---- rendering ----------------------------------------------------------
 
     private fun render() {
+        val name = Store(this).userName.trim()
         toolbar.title = when (currentTab) {
             R.id.nav_calls -> "Calls"
             R.id.nav_messages -> "Messages"
             R.id.nav_agent -> "Agent"
             R.id.nav_settings -> "Settings"
-            else -> "Relay"
+            else -> if (name.isBlank()) "Relay" else "Hi, $name"
         }
-        (toolbar.getChildAt(0) as? TextView)?.setTypeface(null, Typeface.BOLD)
+        val homeGreeting = currentTab == R.id.nav_home && name.isNotBlank()
+        for (i in 0 until toolbar.childCount) {
+            val tv = toolbar.getChildAt(i) as? TextView ?: continue
+            if (homeGreeting) tv.setTypeface(montserratBold, Typeface.BOLD)
+            else tv.setTypeface(null, Typeface.BOLD)
+        }
         val tabChanged = currentTab != lastRenderedTab
         lastRenderedTab = currentTab
         for ((id, item) in navItems) {
@@ -364,17 +400,25 @@ class MainActivity : AppCompatActivity() {
         val sent = evs.count { it.optString("type") == "sent" }
         val important = evs.count { it.optString("type") == "reply" && it.optString("label").equals("important", true) }
 
+        val roleOk = runCatching { getSystemService(RoleManager::class.java)?.isRoleHeld(RoleManager.ROLE_CALL_SCREENING) == true }.getOrDefault(false)
+        val locOk = ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+        val homeExpr = when {
+            !store.agentCalls -> AgentEyes.State.SLEEPY
+            !roleOk || (!locOk && !store.riding) -> AgentEyes.State.INCOMING_CALL
+            store.riding -> AgentEyes.State.LISTENING
+            store.atPlace -> AgentEyes.State.TRUSTED
+            store.places().any { it.enabled } || store.locationManual -> AgentEyes.State.NEUTRAL
+            else -> AgentEyes.State.ANALYZING
+        }
         col.addView(hero {
             addView(row {
-                addView(agentFab(72))
+                addView(agentFab(72, homeExpr))
                 addView(textBlock {
                     addView(text("Relay", Style.titleLarge, Color.colorOnPrimary).apply { typeface = bowlbyTypeface })
                     addView(text("Zero-cost call screening", Style.bodyMedium, Color.colorOnPrimary).apply { alpha = 0.7f })
                 }.apply { setPadding(dp(16), 0, 0, 0) })
             }.apply { gravity = Gravity.CENTER_VERTICAL })
             addView(spacer(14))
-            val roleOk = runCatching { getSystemService(RoleManager::class.java)?.isRoleHeld(RoleManager.ROLE_CALL_SCREENING) == true }.getOrDefault(false)
-            val locOk = ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
             val needsSetup = store.agentCalls && (!roleOk || (!locOk && !store.riding))
             addView(row {
                 when {
@@ -726,9 +770,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun correctRide(riding: Boolean) {
-        val store = Store(this)
-        store.riding = riding
-        store.trainBike(store.lastBikeConf, riding)
+        RideLearner.label(this, riding)
         render()
     }
 
@@ -744,11 +786,11 @@ class MainActivity : AppCompatActivity() {
             addView(switchRow("Auto-detect bike rides", "Screen calls and reply while you cycle", store.ridingEnabled) { setRiding(it) })
         })
 
+        val rideSnap = RideLearner.snapshot(this)
         col.addView(section("Ride detection"))
         col.addView(card {
             // Confidence indicator
-            val prob = store.predictRiding(store.lastActivities[0], store.lastActivities[1], store.lastActivities[2], store.lastActivities[3], store.lastActivities[4])
-            val pct = (prob * 100).toInt()
+            val pct = rideSnap.confidence
             addView(row {
                 addView(text(if (store.riding) "Riding right now" else "Not riding", Style.titleMedium, Color.onSurface, true), lp(1f))
                 addView(LinearLayout(this@MainActivity).apply {
@@ -770,8 +812,11 @@ class MainActivity : AppCompatActivity() {
                 })
             }.apply { gravity = Gravity.CENTER_VERTICAL })
             addView(spacer(12))
-            val bn = runCatching { JSONArray(store.bikeExamplesJson()).length() }.getOrDefault(0)
-            addView(text("$bn ride sample(s). Confidence threshold ${store.bikeThreshold}%. Correct it to help the agent learn.", Style.bodyMedium, Color.onSurfaceVariant))
+            addView(text("Status: ${rideSnap.status}. Correct the state to help the agent learn.", Style.bodyMedium, Color.onSurfaceVariant))
+            if (rideSnap.note.isNotBlank()) {
+                addView(spacer(4))
+                addView(text(rideSnap.note, Style.bodySmall, Color.onSurfaceVariant))
+            }
             addView(spacer(12))
             addView(row {
                 addView(btn("I'm riding", BtnKind.filled) { correctRide(true) }, lp(1f))
@@ -780,29 +825,80 @@ class MainActivity : AppCompatActivity() {
             })
         })
 
-        // Correction history
-        val bikeExamples = runCatching { JSONArray(store.bikeExamplesJson()) }.getOrDefault(JSONArray())
-        if (bikeExamples.length() > 0) {
-            col.addView(section("Correction history"))
-            col.addView(card {
-                for (i in 0 until bikeExamples.length().coerceAtMost(10)) {
-                    val ex = bikeExamples.getJSONObject(i)
-                    val riding = ex.getBoolean("riding")
-                    val bike = ex.getInt("bike")
-                    val still = ex.getInt("still")
-                    val walk = ex.getInt("walking")
-                    val run = ex.getInt("running")
-                    val veh = ex.getInt("vehicle")
-                    addView(row {
-                        addView(chip(if (riding) "Riding" else "Not riding", if (riding) M3.attr.colorTertiaryContainer else M3.attr.colorSurfaceVariant, if (riding) M3.attr.colorOnTertiaryContainer else M3.attr.colorOnSurfaceVariant))
-                        addView(text("bike:$bike still:$still walk:$walk run:$run veh:$veh", Style.labelSmall, Color.onSurfaceVariant))
-                    }.apply { gravity = Gravity.CENTER_VERTICAL })
-                    if (i < 9) addView(dividerH())
+        col.addView(section("Ride learning"))
+        col.addView(card {
+            addView(switchRow("Learn from my rides", "Stored on this device only", rideSnap.enabled) { RideLearner.setEnabled(this@MainActivity, it); render() })
+            addView(dividerH())
+            addView(switchRow("Remember rough start and end areas", "About 1 km cells, never a full GPS trail", rideSnap.cells) { RideLearner.setCells(this@MainActivity, it); render() })
+            addView(dividerH())
+            val ev = rideSnap.accuracy?.let { "Accuracy ${(it * 100).roundToInt()}% on ${rideSnap.evalN} held-out samples" }
+                ?: "Not enough samples to measure accuracy yet"
+            addView(text("${rideSnap.samples} samples (${rideSnap.fromYou} from you, ${rideSnap.auto} automatic), ${rideSnap.sessions} rides.", Style.bodyMedium, Color.onSurfaceVariant))
+            addView(spacer(4))
+            addView(text(ev, Style.bodyMedium, Color.onSurfaceVariant))
+            addView(spacer(12))
+            addView(row {
+                addView(btn("Clear ride learning", BtnKind.outlined) {
+                    RideLearner.clearAll(this@MainActivity)
+                    render()
+                }, lp(1f))
+            })
+        })
+
+        val patterns = RideLearner.patterns(this)
+        col.addView(card {
+            addView(text("What the agent has learned", Style.titleMedium, Color.onSurface, true))
+            addView(spacer(4))
+            addView(text(
+                if (patterns.ready) patterns.text
+                else "Ride ${patterns.ridesNeeded} more time(s) to see your patterns.",
+                Style.bodyMedium, Color.onSurfaceVariant
+            ))
+        })
+
+        // After-ride confirmation: ask only after the trip ended.
+        val pending = RideLearner.pendingSession(this)
+        if (pending != null) {
+            val modes = listOf("cycle", "bike", "auto", "car", "bus")
+            val chosen = pendingRideMode ?: pending.suggestedMode ?: modes.first()
+            col.addView(section("Trip finished"))
+            col.addView(card(tonal = true) {
+                val mins = (pending.durMs / 60000.0).roundToInt()
+                val km = pending.distM / 1000.0
+                val kmh = (pending.avgV * 3.6).roundToInt()
+                addView(text("$mins min, ${String.format(Locale.US, "%.1f", km)} km, avg $kmh km/h. Was this a ride?", Style.titleMedium, Color.onSurface, true))
+                addView(spacer(10))
+                val chipRow = LinearLayout(this@MainActivity).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
                 }
-                if (bikeExamples.length() > 10) {
-                    addView(spacer(4))
-                    addView(text("… and ${bikeExamples.length() - 10} more", Style.bodySmall, Color.onSurfaceVariant))
+                for (m in modes) {
+                    val selected = m == chosen
+                    val b = btn(m, if (selected) BtnKind.filled else BtnKind.outlined) {
+                        pendingRideMode = m
+                        render()
+                    }
+                    b.text = m.replaceFirstChar { it.uppercase() }
+                    b.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 12f)
+                    b.layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { topMargin = dp(0) }
+                    chipRow.addView(b)
+                    if (m != modes.last()) chipRow.addView(gap(6))
                 }
+                addView(chipRow)
+                addView(spacer(10))
+                addView(row {
+                    addView(btn("Yes, it was a ride", BtnKind.filled) {
+                        RideLearner.confirmSession(this@MainActivity, pending.id, true, pendingRideMode ?: pending.suggestedMode ?: "bike")
+                        pendingRideMode = null
+                        render()
+                    }, lp(1f))
+                    addView(gap(8))
+                    addView(btn("No, not a ride", BtnKind.outlined) {
+                        RideLearner.confirmSession(this@MainActivity, pending.id, false, null)
+                        pendingRideMode = null
+                        render()
+                    }, lp(1f))
+                })
             })
         }
 
@@ -963,6 +1059,21 @@ class MainActivity : AppCompatActivity() {
 
         col.addView(section("Data"))
         col.addView(card {
+            addView(text("Backup & restore", Style.titleMedium, Color.onSurface, true))
+            addView(spacer(4))
+            addView(text("Save places, history, messages and settings to a file, or bring them back.", Style.bodyMedium, Color.onSurfaceVariant))
+            addView(spacer(12))
+            addView(row {
+                addView(btn("Back up", BtnKind.tonal) {
+                    backupCreate.launch("relay-backup-${SimpleDateFormat("yyyyMMdd-HHmm", Locale.US).format(Date())}.json")
+                }, lp(1f))
+                addView(gap(8))
+                addView(btn("Restore", BtnKind.outlined) {
+                    runCatching { backupOpen.launch(arrayOf("application/json", "text/plain", "*/*")) }
+                }, lp(1f))
+            })
+        })
+        col.addView(card {
             addView(text("Reset app", Style.titleMedium, Color.onSurface, true))
             addView(spacer(4))
             addView(text("Clears all saved data from this app: places, history, messages, learned examples, blocklist and settings. This cannot be undone.", Style.bodyMedium, Color.onSurfaceVariant))
@@ -1040,7 +1151,7 @@ class MainActivity : AppCompatActivity() {
             addView(FrameLayout(this@MainActivity).apply {
                 layoutParams = LinearLayout.LayoutParams(dp(112), dp(112))
                 background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(c(M3.attr.colorPrimary)) }
-                addView(agentFab(88), FrameLayout.LayoutParams(dp(88), dp(88), Gravity.CENTER))
+                addView(agentFab(88, AgentEyes.State.TRUSTED), FrameLayout.LayoutParams(dp(88), dp(88), Gravity.CENTER))
             })
             addView(spacer(16))
             addView(text("Relay", Style.titleLarge, Color.onSurface, true))
@@ -1171,31 +1282,44 @@ class MainActivity : AppCompatActivity() {
             addView(inner)
         }
     }
-    private fun agentFab(size: Int): View {
+    private fun agentFab(size: Int, context: AgentEyes.State = AgentEyes.State.IDLE): View {
         val tint = c(M3.attr.colorOnPrimary)
         val eyes = ImageView(this).apply {
-            setImageResource(R.drawable.eyes_white_neutral)
             setColorFilter(tint)
         }
-        scheduleBlink(eyes)
+        AgentEyes.register(this, eyes, context)
+        scheduleBlink(eyes, context)
         return FrameLayout(this).apply {
             layoutParams = LinearLayout.LayoutParams(dp(size), dp(size))
+            val ring = android.graphics.Color.argb((255 * 0.14f).toInt(), android.graphics.Color.red(tint), android.graphics.Color.green(tint), android.graphics.Color.blue(tint))
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(c(M3.attr.colorPrimary))
+                setStroke(dp(1), ring)
+            }
+            isClickable = true
+            isFocusable = true
+            setOnClickListener { AgentEyes.previewNext(this@MainActivity) }
             addView(ImageView(this@MainActivity).apply {
                 setImageResource(R.drawable.logo_body_white)
                 setColorFilter(tint)
+                setPadding(dp(4), dp(4), dp(4), dp(4))
             }, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
-            addView(eyes, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+            addView(eyes, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT).apply {
+                setMargins(dp(4), dp(4), dp(4), dp(4))
+            })
         }
     }
 
-    private fun scheduleBlink(eyes: ImageView) {
+    private fun scheduleBlink(eyes: ImageView, context: AgentEyes.State) {
+        // Reduce Motion: keep the active expression still, no blink and no transitions.
         if (!ValueAnimator.areAnimatorsEnabled()) return
-        val base = eyes.drawable
         val blink = object : Runnable {
             override fun run() {
                 eyes.setImageResource(R.drawable.eyes_white_sleepy)
                 eyes.postDelayed({
-                    eyes.setImageDrawable(base)
+                    // Restore whatever expression is active now, not the one from build time.
+                    eyes.setImageResource(AgentEyes.shownRes(this@MainActivity, context))
                     eyes.postDelayed(this, (2800..5200).random().toLong())
                 }, 110)
             }
@@ -1350,4 +1474,66 @@ class MainActivity : AppCompatActivity() {
     }
     private fun requestScreeningRole() { val rm = getSystemService(RoleManager::class.java); if (!rm.isRoleHeld(RoleManager.ROLE_CALL_SCREENING)) role.launch(rm.createRequestRoleIntent(RoleManager.ROLE_CALL_SCREENING)) }
     private fun syncStarredContacts() { val nums = mutableSetOf<String>(); try { contentResolver.query(ContactsContract.CommonDataKinds.Phone.CONTENT_URI, arrayOf(ContactsContract.CommonDataKinds.Phone.NUMBER), "${ContactsContract.Contacts.STARRED}=1", null, null)?.use { while (it.moveToNext()) nums += it.getString(0) } } catch (_: SecurityException) {}; Store(this).setAllowed(nums) }
+    private fun promptForNameIfNeeded() {
+        if (isFinishing || isDestroyed) return
+        val store = Store(this)
+        if (store.userName.trim().isNotBlank()) return
+        val dialog = Dialog(this)
+        dialog.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE)
+        val input = TextInputEditText(this).apply {
+            setSingleLine(true)
+            setTypeface(montserratBold, Typeface.BOLD)
+            setTextColor(c(M3.attr.colorOnSurface))
+        }
+        val box = TextInputLayout(this).apply {
+            hint = "Your name"
+            addView(input)
+        }
+        val content = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            setPadding(dp(24), dp(28), dp(24), dp(24))
+            background = GradientDrawable().apply {
+                cornerRadius = dp(28).toFloat()
+                setColor(c(M3.attr.colorSurface))
+                setStroke(dp(1), c(M3.attr.colorOutlineVariant))
+            }
+            addView(FrameLayout(this@MainActivity).apply {
+                layoutParams = LinearLayout.LayoutParams(dp(104), dp(104))
+                addView(agentFab(88, AgentEyes.State.TRUSTED), FrameLayout.LayoutParams(dp(88), dp(88), Gravity.CENTER))
+            })
+            addView(spacer(14))
+            addView(text("What should we call you?", Style.titleLarge, Color.onSurface).apply {
+                typeface = montserratBold
+                gravity = Gravity.CENTER
+            })
+            addView(spacer(6))
+            addView(text("Asked only once, during setup. Used for your home greeting.", Style.bodySmall, Color.onSurfaceVariant).apply {
+                gravity = Gravity.CENTER
+            })
+            addView(spacer(18))
+            addView(box, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+            addView(spacer(18))
+            addView(btn("Save", BtnKind.filled) {
+                val name = input.text?.toString().orEmpty().trim()
+                if (name.isBlank()) {
+                    box.error = "Enter your name"
+                    return@btn
+                }
+                store.userName = name
+                dialog.dismiss()
+                render()
+            }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        }
+        dialog.setContentView(content)
+        dialog.setCancelable(false)
+        dialog.show()
+        dialog.window?.apply {
+            setBackgroundDrawable(ColorDrawable(android.graphics.Color.TRANSPARENT))
+            val w = (resources.displayMetrics.widthPixels - dp(48)).coerceAtMost(dp(420))
+            setLayout(w, ViewGroup.LayoutParams.WRAP_CONTENT)
+            setGravity(Gravity.CENTER)
+        }
+    }
+
 }

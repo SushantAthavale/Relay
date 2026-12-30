@@ -19,6 +19,7 @@ class SmsReceiver : BroadcastReceiver() {
         if (!store.agentMessages) return          // user turned off SMS handling
         if (!store.wasScreened(from)) return      // ignore texts unrelated to screened calls
 
+        AgentEyes.set(c, AgentEyes.State.LISTENING)
         val data = Data.Builder().putString("from", from).putString("body", body).build()
         WorkManager.getInstance(c).enqueue(OneTimeWorkRequestBuilder<SmsWork>().setInputData(data).build())
     }

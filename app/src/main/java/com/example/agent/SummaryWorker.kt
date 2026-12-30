@@ -18,6 +18,7 @@ import java.util.Calendar
 import java.util.concurrent.TimeUnit
 
 object Notifier {
+    const val CH_RIDES = "rides"
     const val CH_SCREENED = "screened"
     const val CH_REPLIES = "replies"
     const val CH_SUMMARY = "summary"
@@ -30,6 +31,7 @@ object Notifier {
             CH_SCREENED -> "Screened calls"
             CH_REPLIES -> "Replies"
             CH_UPDATES -> "App updates"
+            CH_RIDES -> "Rides"
             else -> "Daily summary"
         }
         val importance = if (id == CH_UPDATES) NotificationManager.IMPORTANCE_DEFAULT else NotificationManager.IMPORTANCE_HIGH

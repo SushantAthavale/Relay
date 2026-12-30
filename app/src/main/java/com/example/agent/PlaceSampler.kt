@@ -38,26 +38,38 @@ class PlaceSampler(ctx: Context, params: WorkerParameters) : Worker(ctx, params)
         store.addLocationSample(loc.latitude, loc.longitude, System.currentTimeMillis())
 
         val detected = store.inferPlaces()
-        if (detected.isNotEmpty()) {
-            val current = store.places().toMutableList()
-            var changed = false
-            for (cand in detected) {
-                val idx = current.indexOfFirst { it.id == cand.id }
-                if (idx < 0) {
-                    current.add(cand)
+        val current = store.places().toMutableList()
+        var changed = false
+        for (cand in detected) {
+            val idx = current.indexOfFirst { it.id == cand.id }
+            if (idx < 0) {
+                current.add(cand)
+                changed = true
+            } else if (current[idx].auto) {
+                val old = current[idx]
+                if (old.lat != cand.lat || old.lng != cand.lng) {
+                    current[idx] = old.copy(lat = cand.lat, lng = cand.lng)
                     changed = true
-                } else if (current[idx].auto) {
-                    val old = current[idx]
-                    if (old.lat != cand.lat || old.lng != cand.lng) {
-                        current[idx] = old.copy(lat = cand.lat, lng = cand.lng)
-                        changed = true
-                    }
                 }
             }
-            if (changed) {
-                store.savePlaces(current)
-                PlaceGeofence.registerAll(ctx)
+        }
+        val kept = ArrayList<Place>()
+        for (pl in current.sortedBy {
+            if (!it.auto) -1 else when (it.type) { "home" -> 0; "office" -> 1; "college" -> 2; else -> 3 }
+        }) {
+            if (pl.auto && kept.any { Place.distanceMeters(pl.lat, pl.lng, it.lat, it.lng) < Store.MIN_PLACE_SEPARATION_M }) {
+                changed = true
+                continue
             }
+            kept.add(pl)
+        }
+        if (kept.size != current.size) {
+            current.clear()
+            current.addAll(kept)
+        }
+        if (changed) {
+            store.savePlaces(current)
+            PlaceGeofence.registerAll(ctx)
         }
         return Result.success()
     }

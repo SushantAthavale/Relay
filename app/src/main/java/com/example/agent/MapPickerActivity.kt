@@ -99,7 +99,7 @@ class MapPickerActivity : AppCompatActivity() {
     private val imagerySource = object : OnlineTileSourceBase(
         "EsriWorldImagery", 0, 19, 256, "",
         arrayOf("https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/"),
-        "Imagery © Esri, Maxar, Earthstar Geographics"
+        "Imagery (c) Esri, Maxar, Earthstar Geographics"
     ) {
         override fun getTileURLString(pMapTileIndex: Long): String =
             baseUrl + MapTileIndex.getZoom(pMapTileIndex) + "/" + MapTileIndex.getY(pMapTileIndex) + "/" + MapTileIndex.getX(pMapTileIndex)
@@ -497,13 +497,13 @@ class MapPickerActivity : AppCompatActivity() {
         val hairline = attrColor(M3.attr.colorOutlineVariant)
         if (satellite) {
             map.setTileSource(imagerySource)
-            attributionLabel.text = "Imagery © Esri, Maxar, Earthstar Geographics"
+            attributionLabel.text = "Imagery (c) Esri, Maxar, Earthstar Geographics"
             layerButton.contentDescription = "Show map"
             layerButton.background = ripple(rounded(attrColor(M3.attr.colorPrimary), 24, 1, hairline))
             layerButton.imageTintList = ColorStateList.valueOf(attrColor(M3.attr.colorOnPrimary))
         } else {
             map.setTileSource(TileSourceFactory.MAPNIK)
-            attributionLabel.text = "Map data © OpenStreetMap contributors"
+            attributionLabel.text = "Map data (c) OpenStreetMap contributors"
             layerButton.contentDescription = "Show satellite imagery"
             layerButton.background = ripple(rounded(attrColor(M3.attr.colorSurface), 24, 1, hairline))
             layerButton.imageTintList = ColorStateList.valueOf(attrColor(M3.attr.colorOnSurface))
@@ -597,7 +597,7 @@ class MapPickerActivity : AppCompatActivity() {
                 lm.isProviderEnabled(android.location.LocationManager.NETWORK_PROVIDER) -> android.location.LocationManager.NETWORK_PROVIDER
                 else -> return
             }
-            if (force) Toast.makeText(this, "Finding your location…", Toast.LENGTH_SHORT).show()
+            if (force) Toast.makeText(this, "Finding your location...", Toast.LENGTH_SHORT).show()
             lm.requestSingleUpdate(provider, object : android.location.LocationListener {
                 override fun onLocationChanged(location: Location) {
                     if (isFinishing || isDestroyed) return
@@ -725,7 +725,7 @@ class MapPickerActivity : AppCompatActivity() {
     private fun scheduleAddress(p: GeoPoint) {
         geocodeTask?.let { handler.removeCallbacks(it) }
         val seq = ++geocodeSeq
-        setAddressText("Finding address…")
+        setAddressText("Finding address...")
         val task = Runnable {
             thread {
                 val name = reverseGeocode(p.latitude, p.longitude)

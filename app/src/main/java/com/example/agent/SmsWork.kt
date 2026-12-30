@@ -16,12 +16,14 @@ class SmsWork(ctx: Context, params: WorkerParameters) : Worker(ctx, params) {
         val c = applicationContext
         val store = Store(c)
         // Callers the user blocked never interrupt again.
-        if (store.isBlocked(from)) return Result.success()
+        if (store.isBlocked(from)) { AgentEyes.set(c, AgentEyes.State.IDLE); return Result.success() }
+        AgentEyes.set(c, AgentEyes.State.ANALYZING)
         // Classified locally using user-taught examples and built-in cues.
         val label = ReplyClassifier.classify(body, store.examplesJson())
         store.log(from, "reply", body, label)
         // A spam reply blocklists the caller: no thank-you, no alert, no future texts.
         if (label == "spam") {
+            AgentEyes.set(c, AgentEyes.State.SPAM)
             store.markBlocked(from)
             return Result.success()
         }
@@ -30,8 +32,9 @@ class SmsWork(ctx: Context, params: WorkerParameters) : Worker(ctx, params) {
             if (Sims.send(c, from, reply, store.simSubId)) store.log(from, "followup", reply)
         }
         // Only important and delivery replies interrupt; "auto" places stay silent.
-        if (label != "important" && label != "delivery") return Result.success()
-        if (store.modeForScreened(from) == Place.MODE_AUTO) return Result.success()
+        if (label != "important" && label != "delivery") { AgentEyes.set(c, AgentEyes.State.IDLE); return Result.success() }
+        if (store.modeForScreened(from) == Place.MODE_AUTO) { AgentEyes.set(c, AgentEyes.State.IDLE); return Result.success() }
+        AgentEyes.set(c, AgentEyes.State.CONFIRM)
         val name = ContactNames.display(c, from)
         Notifier.post(
             c, Notifier.CH_REPLIES, name, body,

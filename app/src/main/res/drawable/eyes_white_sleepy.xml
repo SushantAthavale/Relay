@@ -9,18 +9,18 @@
         android:scaleX="1.12"
         android:scaleY="1.12">
         <path
-            android:fillColor="@android:color/transparent"
-            android:strokeColor="#FFFFFFFF"
+            android:fillColor="#00FFFFFF"
+            android:strokeColor="#FFFFFF"
             android:strokeWidth="22"
             android:strokeLineCap="round"
             android:strokeLineJoin="round"
-            android:pathData="M-146,6 Q-103,52 -60,6" />
+            android:pathData="M-146 6Q-103 52 -60 6" />
         <path
-            android:fillColor="@android:color/transparent"
-            android:strokeColor="#FFFFFFFF"
+            android:fillColor="#00FFFFFF"
+            android:strokeColor="#FFFFFF"
             android:strokeWidth="22"
             android:strokeLineCap="round"
             android:strokeLineJoin="round"
-            android:pathData="M60,6 Q103,52 146,6" />
+            android:pathData="M60 6Q103 52 146 6" />
     </group>
 </vector>

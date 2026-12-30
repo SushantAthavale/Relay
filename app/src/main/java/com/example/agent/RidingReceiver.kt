@@ -25,13 +25,10 @@ class RidingReceiver : BroadcastReceiver() {
 
         val store = Store(c)
         store.lastBikeConf = bikeConf
-        store.lastActivities = intArrayOf(bikeConf, stillConf, walkConf, runConf, vehConf)
+        val values = intArrayOf(bikeConf, stillConf, walkConf, runConf, vehConf)
+        store.lastActivities = values
 
-        // On-device classifier (trained from user corrections) or ON_BICYCLE threshold fallback.
-        val was = store.riding
-        val prob = store.predictRiding(bikeConf, stillConf, walkConf, runConf, vehConf)
-        val next = store.ridingEnabled && Riding.hasPermission(c) && prob >= 0.5
-        store.riding = next
-        if (was != next) LocationTracker.notify(c)
+        // Rule + learned on-device model: speed/heading features from GPS and activity probabilities.
+        RideLearner.onActivity(c, values)
     }
 }
