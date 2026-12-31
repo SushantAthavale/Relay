@@ -58,10 +58,13 @@ class Store(ctx: Context) {
         get() = p.getBoolean("agentMessages", true)
         set(v) = p.edit().putBoolean("agentMessages", v).apply()
 
-    // Latest generated end-of-day summary, shown in-app.
+    // Latest generated summary, shown in-app.
     var lastSummary: String
         get() = p.getString("lastSummary", "") ?: ""
         set(v) = p.edit().putString("lastSummary", v).apply()
+    var lastSummaryTitle: String
+        get() = p.getString("lastSummaryTitle", "") ?: ""
+        set(v) = p.edit().putString("lastSummaryTitle", v).apply()
     var lastSummaryAt: Long
         get() = p.getLong("lastSummaryAt", 0L)
         set(v) = p.edit().putLong("lastSummaryAt", v).apply()

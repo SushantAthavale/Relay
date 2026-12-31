@@ -330,6 +330,7 @@ class MainActivity : AppCompatActivity() {
     // ---- rendering ----------------------------------------------------------
 
     private fun render() {
+        RelayWidget.update(this)
         val name = Store(this).userName.trim()
         toolbar.title = when (currentTab) {
             R.id.nav_calls -> "Calls"
@@ -483,6 +484,28 @@ class MainActivity : AppCompatActivity() {
                 }
             })
         })
+
+        if (store.lastSummary.isNotBlank()) {
+            val summaryTitle = store.lastSummaryTitle.ifBlank { "Relay Summary" }
+            val summaryBody = store.lastSummary
+            val summaryCardText = summaryBody.substringAfter("\n\n", summaryBody)
+            col.addView(section("Latest summary"))
+            col.addView(card {
+                addView(row {
+                    addView(textBlock {
+                        addView(text(summaryTitle, Style.titleMedium, Color.onSurface, true))
+                        addView(text("Generated ${stamp(store.lastSummaryAt)}", Style.bodySmall, Color.onSurfaceVariant))
+                    }, lp(1f))
+                    addView(btn("Share", BtnKind.tonal) { shareSummary(summaryTitle, summaryBody) }.apply {
+                        icon = ContextCompat.getDrawable(this@MainActivity, R.drawable.ic_share)
+                        iconGravity = MaterialButton.ICON_GRAVITY_TEXT_START
+                        iconTint = ColorStateList.valueOf(c(M3.attr.colorOnSurface))
+                    })
+                }.apply { gravity = Gravity.CENTER_VERTICAL })
+                addView(spacer(12))
+                addView(text(summaryCardText, Style.bodyMedium, Color.onSurface))
+            })
+        }
 
         if (store.places().none { it.enabled } && !store.locationManual && !store.riding) {
             col.addView(section("Get started"))
@@ -902,13 +925,90 @@ class MainActivity : AppCompatActivity() {
             })
         }
 
-        val n = runCatching { JSONArray(store.examplesJson()).length() }.getOrDefault(0)
+        val examples = runCatching { JSONArray(store.examplesJson()) }.getOrDefault(JSONArray())
+        val n = examples.length()
         col.addView(section("Learning"))
         col.addView(card {
             addView(text("$n labeled example(s) remembered", Style.titleMedium, Color.onSurface, true))
             addView(spacer(4))
-            addView(text("Tap the buttons on an important notification to teach the agent your preferences.", Style.bodyMedium, Color.onSurfaceVariant))
+            addView(text("Tap the buttons on an important notification to teach the agent, or add an example here.", Style.bodyMedium, Color.onSurfaceVariant))
+            if (n > 0) {
+                addView(spacer(10))
+                for (i in n - 1 downTo maxOf(0, n - 4)) {
+                    val ex = examples.optJSONObject(i) ?: continue
+                    val textEx = ex.optString("text").replace('\n', ' ').take(80)
+                    val label = ex.optString("label")
+                    val (bg, fg, tag) = when (label) {
+                        "important" -> Triple(M3.attr.colorErrorContainer, M3.attr.colorOnErrorContainer, "Important")
+                        "spam" -> Triple(M3.attr.colorSurfaceVariant, M3.attr.colorOnSurfaceVariant, "Spam")
+                        else -> Triple(M3.attr.colorTertiaryContainer, M3.attr.colorOnTertiaryContainer, "Not important")
+                    }
+                    addView(row {
+                        addView(text(textEx, Style.bodyMedium, Color.onSurface), lp(1f))
+                        addView(gap(8))
+                        addView(chip(tag, bg, fg))
+                    }.apply { gravity = Gravity.CENTER_VERTICAL; setPadding(0, dp(4), 0, dp(4)) })
+                }
+                if (n > 4) addView(text("... and ${n - 4} more", Style.bodySmall, Color.onSurfaceVariant))
+            }
+            addView(spacer(12))
+            addView(row {
+                addView(btn("Teach an example", BtnKind.filled) { showTeachDialog() }, lp(1f))
+                if (n > 0) {
+                    addView(gap(8))
+                    addView(btn("Clear", BtnKind.outlined) {
+                        store.rawPrefs().edit().remove("examples").apply()
+                        render()
+                    }, lp(1f))
+                }
+            })
         })
+    }
+
+    private fun showTeachDialog() {
+        val input = TextInputEditText(this).apply {
+            hint = "Message from a caller, e.g. Please call me urgent"
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
+            minLines = 2
+            gravity = Gravity.TOP or Gravity.START
+        }
+        val label = arrayOf("important")
+        val radios = listOf("Important" to "important", "Not important" to "routine", "Spam" to "spam")
+        val group = android.widget.RadioGroup(this).apply { orientation = android.widget.RadioGroup.HORIZONTAL }
+        for ((i, r) in radios.withIndex()) {
+            group.addView(android.widget.RadioButton(this).apply {
+                id = View.generateViewId()
+                text = r.first
+                textSize = 12f
+                isChecked = i == 0
+                tag = r.second
+            })
+        }
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(24), dp(8), dp(24), 0)
+            addView(TextInputLayout(this@MainActivity).apply { addView(input) })
+            addView(spacer(12))
+            addView(group)
+        }
+        val dlg = MaterialAlertDialogBuilder(this)
+            .setTitle("Teach the agent")
+            .setView(box)
+            .setPositiveButton("Save", null)
+            .setNegativeButton("Cancel", null)
+            .create()
+        dlg.setOnShowListener {
+            dlg.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val t = input.text?.toString()?.trim().orEmpty()
+                if (t.isBlank()) { input.error = "Write a message first"; return@setOnClickListener }
+                val checked = group.checkedRadioButtonId
+                val chosen = group.findViewById<android.widget.RadioButton>(checked)?.tag as? String ?: "important"
+                Store(this).addExample(t, chosen)
+                dlg.dismiss()
+                render()
+            }
+        }
+        dlg.show()
     }
 
     private fun renderSettings(col: LinearLayout) {
@@ -1372,11 +1472,21 @@ class MainActivity : AppCompatActivity() {
     private fun switchRow(title: String, subtitle: String, checked: Boolean, onChange: (Boolean) -> Unit): View {
         val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(0, dp(8), 0, dp(8)) }
         row.addView(textBlock { addView(text(title, Style.titleMedium, Color.onSurface, true)); addView(text(subtitle, Style.bodySmall, Color.onSurfaceVariant)) }, lp(1f))
-        row.addView(SwitchCompat(this).apply { isChecked = checked; jumpDrawablesToCurrentState(); setOnCheckedChangeListener { _, v -> onChange(v) } })
+        val sw = SwitchCompat(this).apply { isChecked = checked; jumpDrawablesToCurrentState(); setOnCheckedChangeListener { _, v -> onChange(v) } }
+        row.addView(sw)
+        row.isClickable = true
+        row.setOnClickListener { sw.toggle() }
         return row
     }
 
     // ---- actions ------------------------------------------------------------
+
+    private fun shareSummary(title: String, text: String) {
+        val send = Intent(Intent.ACTION_SEND).setType("text/plain")
+            .putExtra(Intent.EXTRA_SUBJECT, title)
+            .putExtra(Intent.EXTRA_TEXT, text)
+        startActivity(Intent.createChooser(send, "Share summary"))
+    }
 
     private fun openInMaps(lat: Double, lng: Double) {
         val geo = Intent(Intent.ACTION_VIEW, Uri.parse(String.format(Locale.US, "geo:%.6f,%.6f?q=%.6f,%.6f", lat, lng, lat, lng)))

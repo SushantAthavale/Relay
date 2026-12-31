@@ -65,6 +65,7 @@ object AgentEyes {
         state = s
         runCatching { Store(app).rawPrefs().edit().putString(KEY, s.key).apply() }
         main.post { refresh() }
+        RelayWidget.update(app)
         scheduleReset(app, s)
     }
 

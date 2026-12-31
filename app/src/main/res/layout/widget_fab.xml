@@ -1,0 +1,81 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/fab_widget_root"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@drawable/bg_widget"
+    android:gravity="center_horizontal"
+    android:orientation="vertical"
+    android:padding="13dp">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center_vertical"
+        android:orientation="horizontal">
+
+        <TextView
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:fontFamily="@font/bowlby_one_sc"
+            android:letterSpacing="0.08"
+            android:maxLines="1"
+            android:text="RELAY"
+            android:textColor="#FFFFFF"
+            android:textSize="11sp"/>
+
+        <TextView
+            android:id="@+id/fab_widget_count"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:letterSpacing="0.06"
+            android:text="01 / 12"
+            android:textColor="#8B8B99"
+            android:textSize="9sp"/>
+    </LinearLayout>
+
+    <FrameLayout
+        android:layout_width="96dp"
+        android:layout_height="96dp"
+        android:layout_marginTop="5dp"
+        android:background="@drawable/bg_widget_fab">
+
+        <ImageView
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:contentDescription="Relay FAB"
+            android:padding="6dp"
+            android:src="@drawable/logo_body_white"/>
+
+        <ImageView
+            android:id="@+id/fab_widget_eyes"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:contentDescription="Expression"
+            android:padding="6dp"
+            android:src="@drawable/eyes_white_original"/>
+    </FrameLayout>
+
+    <TextView
+        android:id="@+id/fab_widget_label"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="7dp"
+        android:gravity="center_horizontal"
+        android:maxLines="1"
+        android:text="Idle"
+        android:textColor="#FFFFFF"
+        android:textSize="15sp"
+        android:textStyle="bold"/>
+
+    <TextView
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="1dp"
+        android:gravity="center_horizontal"
+        android:maxLines="1"
+        android:text="Tap to cycle expressions"
+        android:textColor="#A7A7B4"
+        android:textSize="9sp"/>
+</LinearLayout>

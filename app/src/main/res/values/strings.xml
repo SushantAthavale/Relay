@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="widget_desc">Relay agent status, today\'s screened calls and spam blocked.</string>
+    <string name="fab_widget_desc">Preview the Relay FAB with every eye expression. Tap to cycle.</string>
+</resources>

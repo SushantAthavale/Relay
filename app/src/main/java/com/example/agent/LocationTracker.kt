@@ -33,6 +33,7 @@ object LocationTracker {
     /** Nudges open screens to refresh their place/location state. */
     fun notify(ctx: Context) {
         runCatching { ctx.sendBroadcast(Intent(ACTION_STATE).setPackage(ctx.packageName)) }
+        RelayWidget.update(ctx)
     }
 
     // LocationManager rejects immutable PendingIntents. Safe here: the intent is explicit

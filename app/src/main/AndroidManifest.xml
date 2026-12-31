@@ -41,6 +41,22 @@
 
         <receiver android:name=".RidingReceiver" android:exported="false"/>
 
+        <receiver android:name=".RelayWidget" android:exported="true"
+            android:label="Relay">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE"/>
+            </intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/relay_widget_info"/>
+        </receiver>
+
+        <receiver android:name=".RelayFabWidget" android:exported="true"
+            android:label="Relay FAB">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE"/>
+            </intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/relay_fab_widget_info"/>
+        </receiver>
+
         <receiver android:name=".SmsSentReceiver" android:exported="false"/>
 
         <receiver android:name=".FeedbackReceiver" android:exported="false"/>

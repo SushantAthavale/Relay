@@ -11,21 +11,18 @@ class CallScreener : CallScreeningService() {
         val raw = details.handle?.schemeSpecificPart
         val screening = store.agentCalls && (store.atPlace || store.riding)
         // Known blocklist callers are dropped even outside a zone; otherwise only screen
-        // while at a place / riding. Allowlisted numbers and saved contacts ring through.
-        val blocked = raw != null && store.isBlocked(raw) && !store.isAllowed(raw)
-        val contact = raw != null && ContactNames.nameFor(this, raw) != null
-        // After 2 auto-replies in 24h a persistent caller rings through so a real urgent call
-        // reaches the user (unless the user has blocklisted them).
-        val persistent = raw != null && !store.isBlocked(raw) &&
-            store.callReplyCount(raw) >= Replies.MAX_CALL_REPLIES
+        // while at a place / riding. Only explicitly allowlisted numbers (Always receive /
+        // starred contacts) ring through; other saved contacts are screened like anyone else.
+        val allowed = raw != null && runCatching { store.isAllowed(raw) }.getOrDefault(false)
+        val blocked = raw != null && !allowed && runCatching { store.isBlocked(raw) }.getOrDefault(false)
         val screen = try {
-            if (raw == null) screening else !persistent && (blocked || screening) && !store.isAllowed(raw) && (blocked || !contact)
+            if (raw == null) screening else blocked || (screening && !allowed)
         } catch (_: Exception) { false }
         AgentEyes.set(this, if (screen) AgentEyes.State.ANALYZING else AgentEyes.State.INCOMING_CALL)
         if (!screen) {
             respondToCall(details, CallResponse.Builder().build())
-            // Trusted or allowlisted callers make the agent happy; everyone else just rings.
-            AgentEyes.set(this, if (raw != null && (store.isAllowed(raw) || contact)) AgentEyes.State.TRUSTED else AgentEyes.State.IDLE)
+            // Allowlisted callers make the agent happy; everyone else just rings.
+            AgentEyes.set(this, if (allowed) AgentEyes.State.TRUSTED else AgentEyes.State.IDLE)
             return
         }
 
