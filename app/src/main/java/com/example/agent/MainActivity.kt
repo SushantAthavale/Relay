@@ -112,26 +112,91 @@ class MainActivity : AppCompatActivity() {
     private var pendingPlaceId: String? = null
     private val backupCreate = registerForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
         if (uri == null) return@registerForActivityResult
+        askBackupPassword("Set backup password", "Save backup", confirm = true) { pw -> writeBackup(uri, pw) }
+    }
+    private fun writeBackup(uri: android.net.Uri, password: String) {
         val ok = runCatching {
-            contentResolver.openOutputStream(uri)?.use { it.write(Store(this).exportBackupJson().toByteArray(Charsets.UTF_8)) }
+            val json = Store(this).exportBackupJson()
+            val body = BackupCrypto.encrypt(json, password)
+            contentResolver.openOutputStream(uri)?.use { it.write(body.toByteArray(Charsets.UTF_8)) }
                 ?: error("Cannot write file")
         }.isSuccess
         AgentEyes.set(this, if (ok) AgentEyes.State.CONFIRM else AgentEyes.State.LOW_CONFIDENCE)
-        Toast.makeText(this, if (ok) "Backup saved" else "Backup failed", Toast.LENGTH_SHORT).show()
+        Toast.makeText(this, if (ok) "Password-protected backup saved" else "Backup failed", Toast.LENGTH_SHORT).show()
     }
     private val backupOpen = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri == null) return@registerForActivityResult
+        val text = runCatching {
+            contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() } ?: error("Cannot read file")
+        }.getOrNull()
+        if (text == null) {
+            Toast.makeText(this, "Restore failed: cannot read file", Toast.LENGTH_SHORT).show()
+            return@registerForActivityResult
+        }
+        if (BackupCrypto.isEncrypted(text)) {
+            promptRestorePassword(text, firstTry = true)
+        } else {
+            restoreBackup(text, null)
+        }
+    }
+    private fun promptRestorePassword(text: String, firstTry: Boolean) {
+        askBackupPassword(
+            if (firstTry) "Enter backup password" else "Wrong password. Try again",
+            "Verify & restore",
+            confirm = false
+        ) { pw ->
+            val plain = runCatching { BackupCrypto.decrypt(text, pw) }.getOrNull()
+            if (plain == null) {
+                Toast.makeText(this, "Wrong password", Toast.LENGTH_SHORT).show()
+                promptRestorePassword(text, firstTry = false)
+            } else {
+                restoreBackup(plain, pw)
+            }
+        }
+    }
+    private fun restoreBackup(text: String, password: String?) {
         val res = runCatching {
-            val text = contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() } ?: error("Cannot read file")
-            Store(this).restoreBackupJson(text)
+            val plain = if (password != null && BackupCrypto.isEncrypted(text)) BackupCrypto.decrypt(text, password) else text
+            Store(this).restoreBackupJson(plain)
         }
         if (res.isSuccess) {
             AgentEyes.set(this, AgentEyes.State.CONFIRM)
             setThemeMode(Store(this).themeMode)
-            Toast.makeText(this, "Backup restored", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "Backup verified & restored", Toast.LENGTH_SHORT).show()
         } else {
             AgentEyes.set(this, AgentEyes.State.LOW_CONFIDENCE)
             Toast.makeText(this, "Restore failed: ${res.exceptionOrNull()?.message ?: "invalid backup"}", Toast.LENGTH_SHORT).show()
+        }
+    }
+    private fun askBackupPassword(title: String, positive: String, confirm: Boolean, onOk: (String) -> Unit) {
+        fun field(hint: String) = android.widget.EditText(this).apply {
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+            setSingleLine()
+            this.hint = hint
+        }
+        val input = field("Password (at least 4 characters)")
+        val confirmInput = if (confirm) field("Confirm password") else null
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(24), dp(8), dp(24), 0)
+            addView(input)
+            if (confirmInput != null) addView(confirmInput)
+        }
+        val dialog = MaterialAlertDialogBuilder(this).setTitle(title).setView(box)
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton(positive, null).create()
+        dialog.show()
+        dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE).setOnClickListener {
+            val pw = input.text.toString()
+            when {
+                pw.length < 4 -> Toast.makeText(this, "Password must be at least 4 characters", Toast.LENGTH_SHORT).show()
+                confirmInput != null && confirmInput.text.toString() != pw ->
+                    Toast.makeText(this, "Passwords do not match", Toast.LENGTH_SHORT).show()
+                else -> {
+                    dialog.dismiss()
+                    onOk(pw)
+                }
+            }
         }
     }
     private val mapPicker = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { res ->
@@ -162,7 +227,9 @@ class MainActivity : AppCompatActivity() {
         })
         super.onCreate(savedInstanceState)
         // Block screenshots/screen recording/recent-apps thumbnails of call logs and messages.
-        // window.setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE)
+        if (Store(this).secureScreen) {
+            window.setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE)
+        }
         currentTab = savedInstanceState?.getInt("tab", currentTab) ?: intent.getIntExtra("tab", currentTab)
         screen = FrameLayout(this)
         toolbar = MaterialToolbar(this).apply {
@@ -710,11 +777,11 @@ class MainActivity : AppCompatActivity() {
         }
 
         if (Sims.count(this) >= 2) {
-            col.addView(section("Sending SIM"))
+            col.addView(section("Agent SIM"))
             col.addView(card {
                 addView(text("Which SIM should Relay use?", Style.titleMedium, Color.onSurface, true))
                 addView(spacer(4))
-                addView(text(if (store.simSubId < 0) "Using the phone's default SIM for auto-replies." else "Auto-replies are sent from ${Sims.labelFor(this@MainActivity, store.simSubId)}.", Style.bodyMedium, Color.onSurfaceVariant))
+                addView(text(if (store.simSubId < 0) "Screens calls from all SIMs and sends auto-replies from the phone's default SIM." else "Screens calls from all SIMs and sends auto-replies from ${Sims.labelFor(this@MainActivity, store.simSubId)}.", Style.bodyMedium, Color.onSurfaceVariant))
                 addView(spacer(12))
                 addView(btn("Choose SIM", BtnKind.outlined) { chooseSim() })
             })
@@ -1157,11 +1224,20 @@ class MainActivity : AppCompatActivity() {
             addView(text("Zero-cost call screening. Replies are classified and learned fully on-device, with no cloud backend.", Style.bodyMedium, Color.onSurfaceVariant))
         }.apply { setOnClickListener { showAbout() } })
 
+        col.addView(section("Privacy & security"))
+        col.addView(card {
+            addView(switchRow("Screen protection", "", store.secureScreen) { v ->
+                Store(this@MainActivity).secureScreen = v
+                if (v) window.setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE)
+                else window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+            })
+        })
+
         col.addView(section("Data"))
         col.addView(card {
             addView(text("Backup & restore", Style.titleMedium, Color.onSurface, true))
             addView(spacer(4))
-            addView(text("Save places, history, messages and settings to a file, or bring them back.", Style.bodyMedium, Color.onSurfaceVariant))
+            addView(text("Save places, history, messages and settings to a password-encrypted file, or bring them back.", Style.bodyMedium, Color.onSurfaceVariant))
             addView(spacer(12))
             addView(row {
                 addView(btn("Back up", BtnKind.tonal) {
@@ -1174,18 +1250,25 @@ class MainActivity : AppCompatActivity() {
             })
         })
         col.addView(card {
-            addView(text("Reset app", Style.titleMedium, Color.onSurface, true))
-            addView(spacer(4))
-            addView(text("Clears all saved data from this app: places, history, messages, learned examples, blocklist and settings. This cannot be undone.", Style.bodyMedium, Color.onSurfaceVariant))
-            addView(spacer(12))
-            addView(btn("Clear all data", BtnKind.outlined) { confirmReset() })
+            addView(row {
+                gravity = Gravity.CENTER_VERTICAL
+                addView(LinearLayout(this@MainActivity).apply {
+                    orientation = LinearLayout.VERTICAL
+                    addView(text("Reset app", Style.titleMedium, Color.onSurface, true))
+                    addView(text("Permanently delete all Relay data on this device.", Style.bodySmall, Color.onSurfaceVariant))
+                }, lp(1f))
+                addView(gap(8))
+                val danger = btn("Clear all data", BtnKind.danger) { confirmReset() }
+                danger.layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+                addView(danger)
+            })
         })
     }
 
     private fun confirmReset() {
         MaterialAlertDialogBuilder(this)
-            .setTitle("Clear all app data?")
-            .setMessage("This permanently deletes your places, call and message history, replies, learned examples, blocklist and settings. This cannot be undone.")
+            .setTitle("Clear all data?")
+            .setMessage("Permanently delete all places, call and message history, replies, learned examples, blocklist and settings from this device? This cannot be undone.\n\nAfter clearing, Relay stops screening calls, cancels scheduled summaries and alerts, and resets to the setup screen.")
             .setNegativeButton("Cancel", null)
             .setPositiveButton("Clear all data") { _, _ ->
                 resetAllData()
@@ -1326,7 +1409,7 @@ class MainActivity : AppCompatActivity() {
 
     private enum class Style { titleLarge, titleMedium, bodyLarge, bodyMedium, bodySmall, labelSmall, labelMedium, labelLarge }
     private enum class Color { onSurface, onSurfaceVariant, onPrimaryContainer, onSecondaryContainer, onTertiaryContainer, onErrorContainer, colorPrimaryContainer, colorSecondaryContainer, colorTertiaryContainer, colorErrorContainer, colorSurfaceVariant, colorOutline, colorOutlineVariant, colorSurface, colorPrimary, colorTertiary, colorOnPrimary, colorOnSecondary, colorOnTertiary }
-    private enum class BtnKind { filled, inverse, tonal, outlined, text }
+    private enum class BtnKind { filled, inverse, tonal, outlined, text, danger }
     private fun text(s: String, style: Style = Style.bodyMedium, color: Color = Color.onSurface, bold: Boolean = false): TextView = TextView(this).apply {
         text = s
         setTextAppearance(this@MainActivity, when (style) {
@@ -1465,13 +1548,21 @@ class MainActivity : AppCompatActivity() {
             BtnKind.tonal -> { backgroundTintList = ColorStateList.valueOf(c(M3.attr.colorSurfaceVariant)); setTextColor(c(M3.attr.colorOnSurface)) }
             BtnKind.outlined -> { backgroundTintList = ColorStateList.valueOf(android.graphics.Color.TRANSPARENT); setStrokeColor(ColorStateList.valueOf(c(M3.attr.colorOutline))); strokeWidth = dp(1); setTextColor(c(M3.attr.colorOnSurface)); elevation = 0f }
             BtnKind.text -> { backgroundTintList = ColorStateList.valueOf(android.graphics.Color.TRANSPARENT); setTextColor(c(M3.attr.colorOnSurface)); elevation = 0f; minWidth = 0; setInsetTop(0); setInsetBottom(0); setPadding(dp(8), dp(8), dp(8), dp(8)) }
+            BtnKind.danger -> { backgroundTintList = ColorStateList.valueOf(c(M3.attr.colorError)); setTextColor(c(M3.attr.colorOnError)); elevation = 0f }
         }
         setOnClickListener { onClick(this) }
         layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(if (kind == BtnKind.text) 0 else 8) }
     }
     private fun switchRow(title: String, subtitle: String, checked: Boolean, onChange: (Boolean) -> Unit): View {
         val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(0, dp(8), 0, dp(8)) }
-        row.addView(textBlock { addView(text(title, Style.titleMedium, Color.onSurface, true)); addView(text(subtitle, Style.bodySmall, Color.onSurfaceVariant)) }, lp(1f))
+        if (subtitle.isBlank()) {
+            row.addView(text(title, Style.bodyLarge, Color.onSurface), lp(1f))
+        } else {
+            row.addView(textBlock {
+                addView(text(title, Style.titleMedium, Color.onSurface, true))
+                addView(text(subtitle, Style.bodySmall, Color.onSurfaceVariant))
+            }, lp(1f))
+        }
         val sw = SwitchCompat(this).apply { isChecked = checked; jumpDrawablesToCurrentState(); setOnCheckedChangeListener { _, v -> onChange(v) } }
         row.addView(sw)
         row.isClickable = true

@@ -74,6 +74,11 @@ class Store(ctx: Context) {
         get() = p.getString("updateNotifiedVersion", "") ?: ""
         set(v) = p.edit().putString("updateNotifiedVersion", v).apply()
 
+    /** Blocks screenshots, screen recording and recent-apps previews of Relay. */
+    var secureScreen: Boolean
+        get() = p.getBoolean("secureScreen", true)
+        set(v) = p.edit().putBoolean("secureScreen", v).apply()
+
     /** 0 = follow system, 1 = light, 2 = dark. */
     var themeMode: Int
         get() = p.getInt("themeMode", 0)
